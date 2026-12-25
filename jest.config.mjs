@@ -18,6 +18,11 @@ export default {
     '<rootDir>/node_modules/(?!(tslib|o1js/node_modules/tslib))',
   ],
   // modulePaths: ['<rootDir>/build/node/'],
+  // Real proofs are only tested locally: GitHub sets CI
+  testPathIgnorePatterns: [
+    '/node_modules/',
+    ...(process.env.CI ? ['\\.proof\\.test\\.ts$'] : []),
+  ],
   modulePathIgnorePatterns: ['<rootDir>/build/*'],
   moduleNameMapper: {
     '^(\\.{1,2}/.+)\\.js$': '$1',

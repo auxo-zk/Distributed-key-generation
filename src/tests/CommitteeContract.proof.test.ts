@@ -1,4 +1,12 @@
-import { Field, Mina, PrivateKey, UInt32, UInt64 } from 'o1js';
+import {
+    Field,
+    Mina,
+    PrivateKey,
+    UInt32,
+    UInt64,
+    initializeBindings,
+    setBackend,
+} from 'o1js';
 import {
     CommitteeContract,
     CommitteeRegistryContract,
@@ -20,6 +28,9 @@ describe('CommitteeContract with proofs', () => {
     let test: TestCommittee;
 
     beforeAll(async () => {
+        // All programs can need more than the 4 GB available to WebAssembly
+        setBackend('native');
+        await initializeBindings();
         // Proving time doubles from 2^15 rows
         for (let program of [FoldProgram, SettlementProgram, CommitteeContract])
             for (let { rows } of Object.values(await program.analyzeMethods()))

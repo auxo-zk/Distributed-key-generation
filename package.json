@@ -20,7 +20,7 @@
         "coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --coverage",
         "format": "prettier --write --ignore-unknown **/*",
         "prepare": "husky install",
-        "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --runInBand",
+        "test": "./test.sh",
         "test:rules": "npm test -- --testPathPattern 'tests/[A-Za-z]+\\.test\\.ts$'",
         "test:proofs": "npm test -- --testPathPattern '\\.proof\\.test\\.ts$'",
         "testw": "node --experimental-vm-modules node_modules/jest/bin/jest.js --watch --runInBand",

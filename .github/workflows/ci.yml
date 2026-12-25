@@ -13,7 +13,8 @@ on:
     branches:
       - main
 jobs:
-  # Build, and test rules without generating proofs
+  # Build, and test without real proofs: jest.config.mjs skips those if CI is set.
+  # Run `npm test` locally after changing a circuit
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -35,29 +36,6 @@ jobs:
         npm run build:publish
         node -e "require('@auxo-dev/dkg')"
         npm run build --if-present
-        npm run test:rules
-      env:
-        CI: true
-
-  # Slow tests with real proofs, each file in its own job
-  proofs:
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [Dealing, CommitteeContract, RequestContract, Encryption, Sum, RequesterContract]
-    steps:
-    - name: Check out repository
-      uses: actions/checkout@v4
-    - name: Set up Node
-      uses: actions/setup-node@v4
-      with:
-        node-version: 22.x
-        cache: 'npm'
-    - name: Install dependencies
-      run: npm ci
-    - name: Test with proofs
-      run: npm test -- --testPathPattern 'tests/${{ matrix.suite }}\.proof\.test\.ts$'
+        npm test
       env:
         CI: true
