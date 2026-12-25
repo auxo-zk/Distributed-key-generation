@@ -2,18 +2,18 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { Group, Mina, PrivateKey, Scalar, setBackend } from 'o1js';
+import { Field, Group, Mina, PrivateKey, Scalar, setBackend } from 'o1js';
 import {
     BatchRecord,
-    CHUNK_SIZE,
-    Collection,
     CombinationProgram,
     Committee,
     CommitteeContract,
     CommitteeRegistryContract,
     DealingProgram,
     DecryptionProgram,
+    DecryptionProof,
     DecryptionResult,
+    ENTRIES_PER_BATCH,
     EncryptedTotal,
     Encryption,
     EncryptionBatchProgram,
@@ -21,6 +21,7 @@ import {
     FoldProgram,
     GROUP_SIZE,
     KeyTree,
+    MAX_GROUPS,
     PackedValues,
     QueueProgram,
     QueueSum,
@@ -41,6 +42,7 @@ import {
     proveTotal,
     range,
 } from '../index.js';
+import { INST_LIMITS } from '../constants.js';
 import { ChainRecorder } from '../tests/helpers/chain.js';
 import { TestCommittee, TestRegistry } from '../tests/helpers/committee.js';
 import { TestRequest, TestRequestRegistry } from '../tests/helpers/request.js';
@@ -51,37 +53,64 @@ import { TestRequester, UseCase } from '../tests/helpers/requester.js';
  * encrypted vectors, decrypt their total and read it in another contract.
  * One process does not have enough memory for all programs, so each stage is a
  * process that verifies all earlier transactions again.
- * Usage: npm run scripts --name=fullRun.js
- * To continue from a stage: node build/node/src/scripts/fullRun.js <folder> <stage>
+ * Usage: npm run scripts --name="fullRun.js <size> <mode>"
+ * - size: small (default) or full, which is the largest supported one
+ * - mode: prove (default), or dry to check everything except proofs
+ * To continue a run from a stage:
+ * npm run scripts --name="fullRun.js <folder> <stage>"
  */
-const N = 3;
-const T = 2;
+type Size = {
+    N: number;
+    T: number;
+    // Number of groups in a vector
+    groups: number;
+    // Submissions of [group, values]
+    submissions: [number, number[]][][];
+};
 
-const KEY = 0;
-const GROUPS = 10; // 2 chunks
+const { MEMBER, THRESHOLD } = INST_LIMITS;
 
 /**
- * Submissions of [group, values]
+ * Groups in all chunks, including the first and the last one
  */
-const VECTORS: [number, bigint[]][][] = [
-    [
-        [0, [1n, 2n]],
-        [9, [5n]],
-        [0, [3n, 0n, 7n]],
-    ],
-    [
-        [9, [6n]],
-        [0, [10n]],
-    ],
-];
+const FULL_GROUPS = range(ENTRIES_PER_BATCH).map((i) =>
+    Math.floor((i * (MAX_GROUPS - 1)) / (ENTRIES_PER_BATCH - 1))
+);
 
-const EXPECTED: { [index: number]: bigint } = {
-    0: 14n,
-    1: 2n,
-    2: 7n,
-    3: 0n,
-    [9 * GROUP_SIZE]: 11n,
+const SIZES: { [name: string]: Size } = {
+    small: {
+        N: 3,
+        T: 2,
+        groups: 10, // 2 chunks
+        submissions: [
+            [
+                [0, [1, 2]],
+                [9, [5]],
+                [0, [3, 0, 7]],
+            ],
+            [
+                [9, [6]],
+                [0, [10]],
+            ],
+        ],
+    },
+    full: {
+        N: MEMBER,
+        T: THRESHOLD,
+        groups: MAX_GROUPS,
+        submissions: range(2).map((i) =>
+            FULL_GROUPS.map((group) => [
+                group,
+                // The use case limits the sum of each entry
+                range(GROUP_SIZE).map((j) => (i + group + j) % 7),
+            ])
+        ),
+    },
 };
+
+const KEY = 0;
+
+const DECRYPTION_FILE = 'decryption.json';
 
 const ACCOUNTS = [
     'owner',
@@ -105,6 +134,7 @@ type Secrets = { members: string[]; shares: string[][]; points: string[][][] };
 const STAGES = {
     generateKeys,
     collect,
+    respond,
     decrypt,
     read,
 };
@@ -113,13 +143,24 @@ type Stage = keyof typeof STAGES;
 
 const STAGE_NAMES = Object.keys(STAGES) as Stage[];
 
+type Program = {
+    compile: (options?: { proofsEnabled?: boolean }) => Promise<unknown>;
+};
+
 class Run {
     readonly keys: Keys;
+    readonly size: Size;
+    readonly isDry: boolean;
     committee!: TestCommittee;
     chain!: ChainRecorder;
 
     constructor(readonly folder: string, readonly stage: Stage) {
-        let keys = JSON.parse(fs.readFileSync(this.file('keys.json'), 'utf8'));
+        let settings = JSON.parse(
+            fs.readFileSync(this.file('settings.json'), 'utf8')
+        );
+        this.size = SIZES[settings.size];
+        this.isDry = settings.isDry;
+        let { keys } = settings;
         this.keys = Object.fromEntries(
             ACCOUNTS.map((e) => [e, PrivateKey.fromBase58(keys[e])])
         ) as Keys;
@@ -137,7 +178,8 @@ class Run {
             ChainRecorder.start(
                 STAGE_NAMES.slice(0, index).map((e) => this.file(`${e}.txs`)),
                 this.file(`${this.stage}.txs`),
-                accounts
+                accounts,
+                !this.isDry
             )
         );
         let registry = new TestRegistry(
@@ -164,9 +206,16 @@ class Run {
         return result;
     }
 
-    async compile(programs: { compile: () => Promise<unknown> }[]) {
+    async compile(
+        programs: Program[],
+        contracts: { compile: () => Promise<unknown> }[]
+    ) {
+        let proofsEnabled = !this.isDry;
         await this.time('Compile', async () => {
-            for (let program of programs) await program.compile();
+            for (let program of programs)
+                await program.compile({ proofsEnabled });
+            if (this.isDry) return;
+            for (let contract of contracts) await contract.compile();
         });
     }
 
@@ -184,7 +233,7 @@ class Run {
         committee.registry.storage.append(committee.contract.address);
         committee.secretKeys = secrets.members.map((e) => Scalar.from(e));
         committee.committee = Committee.fromKeys(
-            T,
+            this.size.T,
             committee.secretKeys.map((e) => Group.generator.scale(e))
         );
         let tree = new KeyTree(points);
@@ -210,28 +259,26 @@ class Run {
  * The total and its tally, only from public data
  */
 async function fetchTotal(
-    test: TestRequester,
-    collection: Collection
+    { size: { groups } }: Run,
+    test: TestRequester
 ): Promise<{ total: EncryptedTotal; tally: Tally }> {
     let { queue, submissions } = await fetchSubmissions(
         test.contract.address,
-        collection.hash()
+        test.getCollection(KEY, groups).hash()
     );
     let sums = new QueueSum(queue);
     submissions.forEach((e) => sums.add(e));
-    let total = sums.toTotal(GROUPS);
+    let total = sums.toTotal(groups);
     return { total, tally: Tally.from(KEY, total) };
 }
 
 async function generateKeys(run: Run) {
     let { committee, keys } = run;
-    await run.compile([
-        DealingProgram,
-        FoldProgram,
-        SettlementProgram,
-        CommitteeContract,
-        CommitteeRegistryContract,
-    ]);
+    let { N, T } = run.size;
+    await run.compile(
+        [DealingProgram, FoldProgram, SettlementProgram],
+        [CommitteeContract, CommitteeRegistryContract]
+    );
     await run.time('Create registry and committee', async () => {
         await committee.registry.deploy();
         await committee.registry.register(committee.key);
@@ -276,26 +323,22 @@ async function generateKeys(run: Run) {
 
 async function collect(run: Run) {
     let test = await run.restore();
-    await run.compile([
-        RequestRegistryContract,
-        EncryptionProgram,
-        EncryptionBatchProgram,
-        SumProgram,
-        TotalProgram,
-        RequesterContract,
-        UseCase,
-    ]);
+    let { groups } = run.size;
+    await run.compile(
+        [EncryptionProgram, EncryptionBatchProgram, SumProgram, TotalProgram],
+        [RequestRegistryContract, RequesterContract, UseCase]
+    );
     await run.time('Deploy use case, requester and request', async () => {
         await test.request.registry.deploy();
         await test.deploy();
     });
-    let collection = await run.time('Start', () => test.start(KEY, GROUPS));
-    for (let vectors of VECTORS) {
+    let collection = await run.time('Start', () => test.start(KEY, groups));
+    for (let vectors of run.size.submissions) {
         let encryptions: Encryption[] = [];
         for (let [group, values] of vectors)
             encryptions.push(
                 await run.time('User: prove encryption', () =>
-                    test.encrypt(collection, group, values)
+                    test.encrypt(collection, group, values.map(BigInt))
                 )
             );
         let { batch, proof } = await run.time(
@@ -323,48 +366,75 @@ async function collect(run: Run) {
         return first;
     });
     let { proof: totalProof } = await run.time('Server: prove total', () =>
-        proveTotal(sums, { minimum: test.minimumEntries, groups: GROUPS })
+        proveTotal(sums, { minimum: test.minimumEntries, groups })
     );
     await run.time('Publish total', () =>
         test.publish(collection, { start, sumProof, totalProof })
     );
 }
 
-async function decrypt(run: Run) {
+const REQUEST_PROGRAMS = [
+    ResponseProgram,
+    QueueProgram,
+    CombinationProgram,
+    DecryptionProgram,
+];
+
+async function respond(run: Run) {
     let test = await run.restore();
+    let { N, T } = run.size;
     let { request } = test;
-    let { total, tally } = await fetchTotal(
-        test,
-        test.getCollection(KEY, GROUPS)
-    );
-    await run.compile([
-        ResponseProgram,
-        QueueProgram,
-        CombinationProgram,
-        DecryptionProgram,
-        RequestContract,
-    ]);
+    let { total, tally } = await fetchTotal(run, test);
+    await run.compile(REQUEST_PROGRAMS, [RequestContract]);
     await run.time('Open request', () => request.open(tally));
     // Any T members are enough
-    for (let member of [2, 0])
+    for (let member of range(T).map((e) => N - 1 - e)) {
+        // A slot for each response would exceed the window
+        run.committee.wait(1);
         for (let chunk of range(total.chunks)) {
-            let response = await run.time('Member: prove response', () =>
+            let [points, proof] = await run.time('Member: prove response', () =>
                 request.createResponse(member, chunk, total)
             );
             await run.time('Server: submit response', () =>
-                request.submit(...response)
+                run.committee.send(() =>
+                    request.contract.respond(points, proof)
+                )
             );
         }
-    let { proof, values } = await run.time('Server: prove decryption', () =>
-        request.prove(total)
-    );
-    checkValues(values);
+    }
+}
+
+async function decrypt(run: Run) {
+    let test = await run.restore();
+    let { request } = test;
+    let { total } = await fetchTotal(run, test);
+    await run.compile(REQUEST_PROGRAMS, [RequestContract]);
+    // It takes long, so it is not repeated if a later step fails
+    let file = run.file(DECRYPTION_FILE);
+    if (!fs.existsSync(file)) {
+        let { proof, values } = await run.time('Server: prove decryption', () =>
+            request.prove(total)
+        );
+        let fields = values.fields.map((e) => e.toString());
+        fs.writeFileSync(
+            file,
+            JSON.stringify({ proof: proof.toJSON(), fields })
+        );
+    }
+    let saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    let proof = (await DecryptionProof.fromJSON(
+        saved.proof
+    )) as DecryptionProof;
+    let values = new PackedValues({
+        fields: saved.fields.map((e: string) => Field(e)),
+    });
+    checkValues(run, values);
     await run.time('Finalize request', () => request.finalize(proof, values));
 }
 
 async function read(run: Run) {
     let test = await run.restore();
-    let { tally } = await fetchTotal(test, test.getCollection(KEY, GROUPS));
+    let { tally } = await fetchTotal(run, test);
     let { storage, contract } = test.request;
     let events = await contract.fetchEvents();
     let { event } = events.find((e) => e.type === 'finalized')!;
@@ -374,20 +444,29 @@ async function read(run: Run) {
     };
     values = new PackedValues(values);
     storage.set(KEY, new RequestRecord(record));
-    let chunks = Math.ceil((GROUPS * GROUP_SIZE) / CHUNK_SIZE);
+    let chunks = Number(tally.chunks);
 
-    await run.compile([EncryptionProgram, EncryptionBatchProgram, UseCase]);
+    await run.compile([EncryptionProgram, EncryptionBatchProgram], [UseCase]);
     await run.time('Read result in the use case', () =>
         test.read(tally, storage.getResult(KEY, values, chunks))
     );
     let expected = DecryptionResult.hashValues(values, chunks).hash();
     test.useCase.result.get().assertEquals(expected);
-    checkValues(values);
+    checkValues(run, values);
 }
 
-function checkValues(values: PackedValues) {
-    values.toValues().forEach((value, i) => {
-        if (value !== (EXPECTED[i] ?? 0n))
+/**
+ * Compare a result with the sum of all submitted values
+ */
+function checkValues({ size }: Run, result: PackedValues) {
+    let values = result.toValues();
+    let expected = values.map(() => 0n);
+    for (let [group, entries] of size.submissions.flat())
+        entries.forEach((e, i) => {
+            expected[group * GROUP_SIZE + i] += BigInt(e);
+        });
+    values.forEach((value, i) => {
+        if (value !== expected[i])
             throw new Error(`Incorrect value at ${i}: ${value}`);
     });
     console.log('All values are correct');
@@ -402,10 +481,14 @@ async function runStage(folder: string, stage: Stage) {
     console.log(`Largest memory use: ${memory.toFixed(1)} GB`);
 }
 
-function runAll(folder: string, from: Stage = STAGE_NAMES[0]) {
-    if (!STAGE_NAMES.includes(from)) throw new Error('Unknown stage!');
+function runAll(folder: string, from: string = STAGE_NAMES[0]) {
+    let index = STAGE_NAMES.indexOf(from as Stage);
+    if (index < 0) throw new Error('Unknown stage!');
     console.log(`Data of this run: ${folder}`);
-    for (let stage of STAGE_NAMES.slice(STAGE_NAMES.indexOf(from))) {
+    // The saved decryption belongs to earlier responses
+    if (index < STAGE_NAMES.indexOf('decrypt'))
+        fs.rmSync(path.join(folder, DECRYPTION_FILE), { force: true });
+    for (let stage of STAGE_NAMES.slice(index)) {
         console.log(`\n${stage}`);
         let { status } = spawnSync(
             process.execPath,
@@ -417,19 +500,26 @@ function runAll(folder: string, from: Stage = STAGE_NAMES[0]) {
     console.log('\nThe full run is complete');
 }
 
+function createFolder(size: string, isDry: boolean): string {
+    let folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dkg-full-run-'));
+    let keys = Object.fromEntries(
+        ACCOUNTS.map((e) => [e, PrivateKey.random().toBase58()])
+    );
+    fs.writeFileSync(
+        path.join(folder, 'settings.json'),
+        JSON.stringify({ size, isDry, keys }),
+        { mode: 0o600 }
+    );
+    return folder;
+}
+
 async function main() {
-    let [folder, stage, only] = process.argv.slice(2);
-    if (only) return runStage(folder, stage as Stage);
-    if (!folder) {
-        folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dkg-full-run-'));
-        let keys = ACCOUNTS.map((e) => [e, PrivateKey.random().toBase58()]);
-        fs.writeFileSync(
-            path.join(folder, 'keys.json'),
-            JSON.stringify(Object.fromEntries(keys)),
-            { mode: 0o600 }
-        );
-    }
-    runAll(folder, stage as Stage | undefined);
+    let [first = 'small', second, only] = process.argv.slice(2);
+    if (only) return runStage(first, second as Stage);
+    if (!(first in SIZES)) return runAll(first, second);
+    if (![undefined, 'prove', 'dry'].includes(second))
+        throw new Error('Unknown mode!');
+    runAll(createFolder(first, second === 'dry'));
 }
 
 main()

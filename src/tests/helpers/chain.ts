@@ -24,8 +24,13 @@ class ChainRecorder {
      * @param file Transactions of this process
      * @param accounts Accounts that exist and have funds at the start
      */
-    static async start(files: string[], file: string, accounts: PrivateKey[]) {
-        let network = await Mina.LocalBlockchain({ proofsEnabled: true });
+    static async start(
+        files: string[],
+        file: string,
+        accounts: PrivateKey[],
+        proofsEnabled = true
+    ) {
+        let network = await Mina.LocalBlockchain({ proofsEnabled });
         Mina.setActiveInstance(network);
         for (let account of accounts)
             network.addAccount(account.toPublicKey(), `${10n ** 15n}`);
