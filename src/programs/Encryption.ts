@@ -203,6 +203,10 @@ const EncryptionProgram = ZkProgram({
                         .scale(e)
                         .add(collection.publicKey.scale(randoms[i]))
                 );
+                // Only happens without randomness, and sums rely on it
+                [...R, ...M].forEach((e) =>
+                    e.isZero().assertFalse('Points can not be zero')
+                );
                 new Entry({
                     context: input.context,
                     group: input.group,

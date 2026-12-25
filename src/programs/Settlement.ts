@@ -12,6 +12,14 @@ import {
 } from 'o1js';
 import { Utils } from '@auxo-dev/auxo-libs';
 import { BATCH_SIZE, INST_LIMITS } from '../constants.js';
+import {
+    getOffset,
+    select,
+    selectPoint,
+    toCoordinates,
+    toPoints,
+} from '../libs/curve.js';
+import { calculateRoot } from '../libs/merkle.js';
 import { Dealing } from './Dealing.js';
 import { Committee } from '../storages/CommitteeStorage.js';
 import {
@@ -50,31 +58,6 @@ const FOLD_SIZE = 6;
 function closingMarker(session: Field): Field[] {
     return [Field(0xc105ed), session];
 }
-
-/**
- * Sums start from a point whose discrete logarithm is unknown. They can not
- * reach zero, which allows cheaper additions.
- */
-let offset: Group | undefined;
-
-function getOffset(): Group {
-    return (offset ??= Poseidon.hashToGroup([
-        ...'dkg-sum-offset'.split('').map((e) => Field(e.charCodeAt(0))),
-    ]));
-}
-
-const toPoints = (fields: Field[]) =>
-    [...Array(fields.length / 2).keys()].map((i) =>
-        Group.from(fields[2 * i], fields[2 * i + 1])
-    );
-
-const toCoordinates = (points: Group[]) => points.flatMap((e) => [e.x, e.y]);
-
-const select = (condition: Bool, x: Field, y: Field) =>
-    y.add(condition.toField().mul(x.sub(y))).seal();
-
-const selectPoint = (condition: Bool, a: Group, b: Group) =>
-    Group.from(select(condition, a.x, b.x), select(condition, a.y, b.y));
 
 /**
  * Fields of a dealing. Its points were already checked by the dealing proof.
@@ -238,21 +221,6 @@ const FoldProgram = ZkProgram({
 });
 
 class FoldProof extends ZkProgram.Proof(FoldProgram) {}
-
-/**
- * Root of a subtree with 2^levels leaves, where missing leaves are zero
- */
-function calculateRoot(leaves: Field[], levels: number, empty = Field(0)) {
-    let nodes = leaves;
-    for (let i = 0; i < levels; i++) {
-        let parents: Field[] = [];
-        for (let j = 0; j < nodes.length; j += 2)
-            parents.push(Poseidon.hash([nodes[j], nodes[j + 1] ?? empty]));
-        nodes = parents;
-        empty = Poseidon.hash([empty, empty]);
-    }
-    return { root: nodes[0], empty };
-}
 
 /**
  * Multiply by a small constant

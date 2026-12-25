@@ -141,6 +141,20 @@ describe('Encryption', () => {
                         'Incorrect encryption'
                     );
                 }
+            // Encryptions without randomness, one of them of zero
+            for (let i of [0, 1]) {
+                let weak = randoms.map((e, j) =>
+                    i === j ? Scalar.from(0) : e
+                );
+                await expect(
+                    EncryptionProgram.encrypt(
+                        EncryptionInput.from(collection.hash(), entry, limits),
+                        collection,
+                        values,
+                        weak
+                    )
+                ).rejects.toThrow('Points can not be zero');
+            }
             // The helper can not encrypt for this key, but the proof has to reject it
             let zero = create({ publicKey: Group.zero });
             await expect(
