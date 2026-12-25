@@ -81,7 +81,7 @@ describe('RequesterContract with proofs', () => {
                 initializeRequest(update, config);
             });
         let request = new TestRequest(registry, [[secret]], keys);
-        test = await TestRequester.create(registry, request);
+        test = await TestRequester.create(request);
 
         let { storage } = committee;
         storage.addBatch(

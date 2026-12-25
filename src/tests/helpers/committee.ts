@@ -65,23 +65,31 @@ type LocalBlockchain = Awaited<ReturnType<typeof Mina.LocalBlockchain>>;
  * A registry on a local network
  */
 class TestRegistry {
-    key = PrivateKey.random();
     contract = new CommitteeRegistryContract(this.key.toPublicKey());
     storage = new RegistryStorage();
     server: Mina.TestPublicKey;
     owner: Mina.TestPublicKey;
 
-    constructor(readonly network: LocalBlockchain) {
-        [this.owner, this.server] = network.testAccounts;
+    constructor(
+        readonly network: LocalBlockchain,
+        readonly key = PrivateKey.random(),
+        [owner, server]: Mina.TestPublicKey[] = network.testAccounts
+    ) {
+        this.owner = owner;
+        this.server = server;
     }
 
     static async create(network: LocalBlockchain): Promise<TestRegistry> {
         let test = new TestRegistry(network);
-        await test.send(async () => {
-            AccountUpdate.fundNewAccount(test.server);
-            await test.contract.deploy();
-        }, [test.key]);
+        await test.deploy();
         return test;
+    }
+
+    async deploy() {
+        await this.send(async () => {
+            AccountUpdate.fundNewAccount(this.server);
+            await this.contract.deploy();
+        }, [this.key]);
     }
 
     async send(call: () => Promise<void>, keys: PrivateKey[] = []) {
@@ -118,7 +126,6 @@ class TestRegistry {
  */
 class TestCommittee {
     slot = 1000;
-    key = PrivateKey.random();
     contract = new CommitteeContract(this.key.toPublicKey());
     owner: Mina.TestPublicKey;
     // Submits transactions, and has no authority
@@ -129,7 +136,10 @@ class TestCommittee {
     // Dealings of the latest batch
     dealings: Dealing[] = [];
 
-    constructor(readonly registry: TestRegistry) {
+    constructor(
+        readonly registry: TestRegistry,
+        readonly key = PrivateKey.random()
+    ) {
         ({ owner: this.owner, server: this.server } = registry);
     }
 

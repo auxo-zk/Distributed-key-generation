@@ -31,7 +31,7 @@ import {
     proveTotal,
     readResult,
 } from '../../index.js';
-import { TestRequest, TestRequestRegistry } from './request.js';
+import { TestRequest } from './request.js';
 
 export { MAXIMUM, UseCase, TestRequester };
 
@@ -84,42 +84,53 @@ class UseCase extends SmartContract {
  * A use case, its requester and its request contract on a local network
  */
 class TestRequester {
-    useCaseKey = PrivateKey.random();
-    key = PrivateKey.random();
     useCase = new UseCase(this.useCaseKey.toPublicKey());
     contract = new RequesterContract(this.key.toPublicKey());
 
     constructor(
         readonly request: TestRequest,
-        readonly minimumEntries: number
+        readonly minimumEntries = 2,
+        readonly useCaseKey = PrivateKey.random(),
+        readonly key = PrivateKey.random()
     ) {}
 
     static async create(
-        registry: TestRequestRegistry,
         request: TestRequest,
         {
             minimumEntries = 2,
-            slot = REQUESTER_STATE_INDEX.TALLY,
-            permissions = undefined as Permissions | undefined,
+            ...options
+        }: Parameters<TestRequester['deploy']>[0] & {
+            minimumEntries?: number;
         } = {}
     ) {
         let test = new TestRequester(request, minimumEntries);
-        let { committee } = registry;
+        await test.deploy(options);
+        return test;
+    }
+
+    /**
+     * Deploy the use case and the requester, and create the request contract
+     */
+    async deploy({
+        slot = REQUESTER_STATE_INDEX.TALLY,
+        permissions,
+    }: { slot?: number; permissions?: Permissions } = {}) {
+        let { request, contract, useCase, minimumEntries } = this;
+        let { registry, committee } = request;
         await committee.send(async () => {
             AccountUpdate.fundNewAccount(committee.server, 3);
-            await test.useCase.deploy({ requester: test.contract.address });
+            await useCase.deploy({ requester: contract.address });
             await deployRequester(
-                test.contract,
-                test.useCase,
+                contract,
+                useCase,
                 { requestContract: request.contract.address, minimumEntries },
                 permissions
             );
-        }, [test.useCaseKey, test.key]);
+        }, [this.useCaseKey, this.key]);
         await registry.register(
             request.key,
-            registry.getConfig(test.contract.address, { slot: Field(slot) })
+            registry.getConfig(contract.address, { slot: Field(slot) })
         );
-        return test;
     }
 
     get committee() {

@@ -82,7 +82,7 @@ describe('RequesterContract', () => {
         registry = await TestRequestRegistry.create(committee);
         await committee.setCommittee(N, T);
         keys = await committee.generateKeys([0, 2]);
-        test = await TestRequester.create(registry, createRequest());
+        test = await TestRequester.create(createRequest());
         // Keys 1 to 3 belong to the request contract
         let owner = [committee.owner.key];
         await committee.reserve(committee.server, 1, owner);
@@ -130,13 +130,13 @@ describe('RequesterContract', () => {
                 { ...safe, setPermissions: Permissions.signature() },
             ])
                 await expect(
-                    TestRequester.create(registry, createRequest(), {
+                    TestRequester.create(createRequest(), {
                         permissions,
                     })
                 ).rejects.toThrow('Permissions of the caller are not safe');
             for (let minimumEntries of [0, 1.5, 2 ** 32])
                 await expect(
-                    TestRequester.create(registry, createRequest(), {
+                    TestRequester.create(createRequest(), {
                         minimumEntries,
                     })
                 ).rejects.toThrow('Invalid minimum number of entries');
@@ -342,7 +342,7 @@ describe('RequesterContract', () => {
     });
 
     it('Should require a request contract that reads its tallies', async () => {
-        let other = await TestRequester.create(registry, createRequest(), {
+        let other = await TestRequester.create(createRequest(), {
             slot: 7,
         });
         await committee.reserve(other.request.contract.address, 1, [

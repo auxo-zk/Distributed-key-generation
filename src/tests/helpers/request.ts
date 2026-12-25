@@ -99,21 +99,28 @@ function encryptTotal(
 const search = { max: 1_000_000n, table: ECElGamal.Lib.createBabySteps(1000) };
 
 class TestRequestRegistry {
-    key = PrivateKey.random();
     contract = new RequestRegistryContract(this.key.toPublicKey());
     storage = new RegistryStorage(RequestContractRecord.calculateLeaf);
 
-    constructor(readonly committee: TestCommittee) {}
+    constructor(
+        readonly committee: TestCommittee,
+        readonly key = PrivateKey.random()
+    ) {}
 
     static async create(committee: TestCommittee) {
         let test = new TestRequestRegistry(committee);
-        await committee.send(async () => {
-            AccountUpdate.fundNewAccount(committee.server);
-            await test.contract.deploy({
-                committeeRegistry: committee.registry.contract.address,
-            });
-        }, [test.key]);
+        await test.deploy();
         return test;
+    }
+
+    async deploy() {
+        let { registry, server } = this.committee;
+        await this.committee.send(async () => {
+            AccountUpdate.fundNewAccount(server);
+            await this.contract.deploy({
+                committeeRegistry: registry.contract.address,
+            });
+        }, [this.key]);
     }
 
     getConfig(
@@ -166,7 +173,6 @@ class TestRequestRegistry {
  * A request contract and its requester, on a local network
  */
 class TestRequest {
-    key = PrivateKey.random();
     requesterKey = PrivateKey.random();
     contract = new RequestContract(this.key.toPublicKey());
     requester = new Requester(this.requesterKey.toPublicKey());
@@ -176,7 +182,8 @@ class TestRequest {
         readonly registry: TestRequestRegistry,
         // Shares of all members: [member][key]
         readonly shares: Scalar[][],
-        readonly keys: KeyTree
+        readonly keys: KeyTree,
+        readonly key = PrivateKey.random()
     ) {}
 
     static async create(
