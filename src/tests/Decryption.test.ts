@@ -5,6 +5,7 @@ import {
     ChunkPoints,
     CombinationProgram,
     CombinationProof,
+    CombinationRunner,
     DecryptionProgram,
     EncryptedTotal,
     PackedValues,
@@ -13,6 +14,7 @@ import {
     calculateCoefficients,
     computeResponse,
     proveDecryption,
+    runCombinationJob,
 } from '../index.js';
 import { range } from './helpers/committee.js';
 import { encryptTotal, search } from './helpers/request.js';
@@ -58,7 +60,11 @@ describe('Decryption', () => {
             });
     });
 
-    const prove = (responses: Response[], threshold = T) =>
+    const prove = (
+        responses: Response[],
+        threshold = T,
+        run?: CombinationRunner
+    ) =>
         proveDecryption(
             { request, threshold },
             total,
@@ -66,7 +72,8 @@ describe('Decryption', () => {
                 start: Reducer.initialActionState,
                 actions: responses.map((e) => Response.toFields(e)),
             },
-            search
+            search,
+            run
         );
 
     it('Should calculate coefficients for all kinds of groups', () => {
@@ -127,6 +134,52 @@ describe('Decryption', () => {
             expect(output.threshold).toEqual(Field(T));
             expect(output.encrypted.hash()).toEqual(total.hashesOfM.hash());
         }
+    });
+
+    it('Should combine chunks in other processes', async () => {
+        let responses = [2, 0].flatMap((e) => [respond(e), respond(e, 1)]);
+        let expected = await prove(responses);
+        // All jobs are available at once
+        let jobs: string[] = [];
+        await expect(
+            prove(responses, T, async (job) => {
+                jobs.push(job);
+                throw new Error('Worker failed');
+            })
+        ).rejects.toThrow('Worker failed');
+        expect(jobs.length).toEqual(2);
+        // o1js can not generate proofs concurrently in the same process
+        let results: string[] = [];
+        for (let job of jobs) results.push(await runCombinationJob(job));
+
+        // They can finish in any order
+        let { proof, values } = await prove(responses, T, async (job) => {
+            let index = jobs.indexOf(job);
+            if (index === 0) await new Promise((e) => setTimeout(e, 3000));
+            return results[index];
+        });
+        expect(proof.publicOutput).toEqual(expected.proof.publicOutput);
+        expect(values).toEqual(expected.values);
+
+        // Workers can not change the result
+        let proveWith = (changed: string[]) => {
+            let next = [...changed];
+            return prove(responses, T, async () => next.shift()!);
+        };
+        await proveWith(results);
+        await expect(proveWith([results[1], results[0]])).rejects.toThrow(
+            'Incorrect chunk'
+        );
+        let forged = JSON.parse(results[0]);
+        // A value of 8 instead of 7, with the denominator of both members
+        forged.sums.points[0] = Group.toJSON(
+            Group.generator.scale(
+                8n * calculateCoefficients([2, 0]).denominator
+            )
+        );
+        await expect(
+            proveWith([JSON.stringify(forged), results[1]])
+        ).rejects.toThrow();
     });
 
     it('Should not decrypt without enough members', async () => {

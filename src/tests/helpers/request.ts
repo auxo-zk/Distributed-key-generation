@@ -15,6 +15,7 @@ import {
 import { ECElGamal } from '@auxo-dev/auxo-libs';
 import {
     ChunkPoints,
+    CombinationRunner,
     CommitteeRoots,
     Decryption,
     DecryptionProof,
@@ -298,7 +299,7 @@ class TestRequest {
         await this.submit(...(await this.createResponse(...args)));
     }
 
-    async prove(total: EncryptedTotal) {
+    async prove(total: EncryptedTotal, run?: CombinationRunner) {
         return proveDecryption(
             {
                 request: this.contract.count.get(),
@@ -306,7 +307,8 @@ class TestRequest {
             },
             total,
             await fetchResponses(this.contract.address),
-            search
+            search,
+            run
         );
     }
 

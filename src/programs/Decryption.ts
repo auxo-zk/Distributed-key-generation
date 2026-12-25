@@ -42,6 +42,8 @@ export {
     DecryptionProgram,
     DecryptionProof,
     proveDecryption,
+    CombinationRunner,
+    runCombinationJob,
 };
 
 const { scale } = ECElGamal.Lib;
@@ -519,6 +521,61 @@ async function proveCombination(
 }
 
 /**
+ * Run a job and return its result, both as text. Jobs only include public data,
+ * so any computer can run them with runCombinationJob. Results are not trusted:
+ * the final proof can not be generated with an incorrect one.
+ * It has to be another process, because o1js can not prove concurrently in one.
+ */
+type CombinationRunner = (job: string) => Promise<string>;
+
+/**
+ * Prove the combination of a chunk, for proveDecryption in another process.
+ * Only CombinationProgram has to be compiled.
+ */
+async function runCombinationJob(job: string): Promise<string> {
+    let { chunk, encrypted, responses } = JSON.parse(job);
+    let { proof, sums } = await proveCombination(
+        chunk,
+        new ChunkPoints(ChunkPoints.fromJSON(encrypted)),
+        responses.map(
+            (e: Parameters<typeof Response.fromJSON>[0]) =>
+                new Response(Response.fromJSON(e))
+        )
+    );
+    return JSON.stringify({
+        proof: proof.toJSON(),
+        sums: ChunkPoints.toJSON(sums),
+    });
+}
+
+function startJobs(
+    run: CombinationRunner,
+    total: EncryptedTotal,
+    responsesOf: Response[][]
+): Promise<string>[] {
+    let jobs = responsesOf.map((responses, chunk) =>
+        run(
+            JSON.stringify({
+                chunk,
+                encrypted: ChunkPoints.toJSON(total.M[chunk]),
+                responses: responses.map((e) => Response.toJSON(e)),
+            })
+        )
+    );
+    // Errors are handled when each result is used
+    jobs.forEach((e) => e.catch(() => undefined));
+    return jobs;
+}
+
+async function readCombination(result: string) {
+    let { proof, sums } = JSON.parse(result);
+    return {
+        proof: (await CombinationProof.fromJSON(proof)) as CombinationProof,
+        sums: new ChunkPoints(ChunkPoints.fromJSON(sums)),
+    };
+}
+
+/**
  * Prove the decryption of a request. Anyone can do it with public data.
  * @param request Number of the request, and threshold of the committee
  * @param total Encrypted vectors of the request
@@ -526,12 +583,16 @@ async function proveCombination(
  * before the first one. Earlier requests can be left out
  * @param search Largest possible value, and a table for finding values. A
  * larger table makes it faster, see ECElGamal.Lib.createBabySteps()
+ * @param run Proves the chunks in other processes. It is called for all chunks
+ * at once, and has to limit how many run at the same time. By default, they are
+ * proven one after the other in this process
  */
 async function proveDecryption(
     request: { request: Field; threshold: number },
     total: EncryptedTotal,
     queue: { start: Field; actions: Field[][] },
-    search: { max: bigint; table: ECElGamal.Lib.BabyStepTable }
+    search: { max: bigint; table: ECElGamal.Lib.BabyStepTable },
+    run?: CombinationRunner
 ): Promise<{ proof: DecryptionProof; values: PackedValues }> {
     let { threshold } = request;
     let responses = queue.actions.map((e) =>
@@ -558,6 +619,8 @@ async function proveDecryption(
     if (responsesOf.some((e) => e.length < threshold))
         throw new Error('Not enough responses!');
 
+    let jobs = run && startJobs(run, total, responsesOf);
+
     // Skip the actions before the first selected response
     let hashes = queue.actions.map((e) => AccountUpdate.Actions.hash([e]));
     let first = Math.min(...selected.keys());
@@ -576,7 +639,9 @@ async function proveDecryption(
     let proof: DecryptionProof | undefined;
     let allValues: bigint[] = [];
     for (let [chunk, chosen] of responsesOf.entries()) {
-        let combination = await proveCombination(chunk, total.M[chunk], chosen);
+        let combination = jobs
+            ? await readCombination(await jobs[chunk])
+            : await proveCombination(chunk, total.M[chunk], chosen);
         let { denominator } = combination.proof.publicOutput;
         let inverse = Scalar.from(1n).div(Scalar.from(denominator.toBigInt()));
         let values = ECElGamal.Lib.solve(

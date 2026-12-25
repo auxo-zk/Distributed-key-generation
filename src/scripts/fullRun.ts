@@ -43,6 +43,7 @@ import {
     range,
 } from '../index.js';
 import { INST_LIMITS } from '../constants.js';
+import { CombinationPool } from './combinationPool.js';
 import { ChainRecorder } from '../tests/helpers/chain.js';
 import { TestCommittee, TestRegistry } from '../tests/helpers/committee.js';
 import { TestRequest, TestRequestRegistry } from '../tests/helpers/request.js';
@@ -53,9 +54,11 @@ import { TestRequester, UseCase } from '../tests/helpers/requester.js';
  * encrypted vectors, decrypt their total and read it in another contract.
  * One process does not have enough memory for all programs, so each stage is a
  * process that verifies all earlier transactions again.
- * Usage: npm run scripts --name="fullRun.js <size> <mode>"
+ * Usage: npm run scripts --name="fullRun.js <size> <mode> <workers>"
  * - size: small (default) or full, which is the largest supported one
  * - mode: prove (default), or dry to check everything except proofs
+ * - workers: number of processes that prove the decryption of chunks, each
+ *   needs about 2 GB. By default, there are none
  * To continue a run from a stage:
  * npm run scripts --name="fullRun.js <folder> <stage>"
  */
@@ -151,6 +154,7 @@ class Run {
     readonly keys: Keys;
     readonly size: Size;
     readonly isDry: boolean;
+    readonly workers: number;
     committee!: TestCommittee;
     chain!: ChainRecorder;
 
@@ -160,6 +164,7 @@ class Run {
         );
         this.size = SIZES[settings.size];
         this.isDry = settings.isDry;
+        this.workers = settings.workers;
         let { keys } = settings;
         this.keys = Object.fromEntries(
             ACCOUNTS.map((e) => [e, PrivateKey.fromBase58(keys[e])])
@@ -412,9 +417,11 @@ async function decrypt(run: Run) {
     // It takes long, so it is not repeated if a later step fails
     let file = run.file(DECRYPTION_FILE);
     if (!fs.existsSync(file)) {
+        let pool = run.workers ? new CombinationPool(run.workers) : undefined;
         let { proof, values } = await run.time('Server: prove decryption', () =>
-            request.prove(total)
+            request.prove(total, pool?.run)
         );
+        pool?.stop();
         let fields = values.fields.map((e) => e.toString());
         fs.writeFileSync(
             file,
@@ -500,26 +507,30 @@ function runAll(folder: string, from: string = STAGE_NAMES[0]) {
     console.log('\nThe full run is complete');
 }
 
-function createFolder(size: string, isDry: boolean): string {
+function createFolder(size: string, isDry: boolean, workers: number): string {
     let folder = fs.mkdtempSync(path.join(os.tmpdir(), 'dkg-full-run-'));
     let keys = Object.fromEntries(
         ACCOUNTS.map((e) => [e, PrivateKey.random().toBase58()])
     );
     fs.writeFileSync(
         path.join(folder, 'settings.json'),
-        JSON.stringify({ size, isDry, keys }),
+        JSON.stringify({ size, isDry, workers, keys }),
         { mode: 0o600 }
     );
     return folder;
 }
 
 async function main() {
-    let [first = 'small', second, only] = process.argv.slice(2);
-    if (only) return runStage(first, second as Stage);
+    let [first = 'small', second, third] = process.argv.slice(2);
+    if (third === 'only') return runStage(first, second as Stage);
     if (!(first in SIZES)) return runAll(first, second);
     if (![undefined, 'prove', 'dry'].includes(second))
         throw new Error('Unknown mode!');
-    runAll(createFolder(first, second === 'dry'));
+    let isDry = second === 'dry';
+    let workers = Number(third ?? 0);
+    if (!Number.isInteger(workers) || workers < 0 || (isDry && workers))
+        throw new Error('Invalid number of workers!');
+    runAll(createFolder(first, isDry, workers));
 }
 
 main()
