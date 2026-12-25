@@ -2,10 +2,13 @@ import { Bool, Field, Group, Poseidon, Provable, Struct } from 'o1js';
 import { ENC_LIMITS } from '../constants.js';
 
 export {
+    GROUP_SIZE,
+    MAX_GROUPS,
     CHUNK_SIZE,
     MAX_CHUNKS,
     range,
     sum,
+    lengthMask,
     ChunkPoints,
     ChunkHashes,
     hashPoints,
@@ -16,10 +19,17 @@ export {
 };
 
 /**
- * Entries of a vector covered by each response.
- * A multiple of the 16 entries in an encryption, and proofs stay below 2^15 rows
+ * Values of a vector covered by each encryption proof
  */
-const CHUNK_SIZE = 144;
+const GROUP_SIZE = 16;
+
+const MAX_GROUPS = ENC_LIMITS.DIMENSION / GROUP_SIZE;
+
+/**
+ * Values of a vector covered by each response: 9 groups.
+ * Proofs stay below 2^15 rows
+ */
+const CHUNK_SIZE = 9 * GROUP_SIZE;
 
 const MAX_CHUNKS = ENC_LIMITS.DIMENSION / CHUNK_SIZE;
 
@@ -36,6 +46,25 @@ const range = (length: number) => [...Array(length).keys()];
 
 const sum = (values: Field[]) =>
     values.reduce((total, e) => total.add(e), Field(0)).seal();
+
+/**
+ * Prove 1 <= length <= size, and return `length` ones followed by zeros
+ */
+function lengthMask(length: Field, size: number): Field[] {
+    let mask = Provable.witness(Provable.Array(Field, size), () =>
+        [...Array(size).keys()].map((i) =>
+            Field(BigInt(i) < length.toBigInt() ? 1 : 0)
+        )
+    );
+    mask.forEach((e, i) => {
+        e.assertBool();
+        // A zero can not be followed by a one
+        if (i > 0) e.mul(Field(1).sub(mask[i - 1])).assertEquals(0);
+    });
+    mask[0].assertEquals(1);
+    mask.reduce((sum, e) => sum.add(e)).assertEquals(length);
+    return mask;
+}
 
 class ChunkPoints extends Struct({
     points: Provable.Array(Group, CHUNK_SIZE),

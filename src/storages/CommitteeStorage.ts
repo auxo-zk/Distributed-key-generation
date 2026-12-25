@@ -11,6 +11,7 @@ import {
 } from 'o1js';
 import { MerkleStorage } from '@auxo-dev/auxo-libs';
 import { BATCH_SIZE, INST_LIMITS } from '../constants.js';
+import { lengthMask } from '../libs/vector.js';
 import { KeyTree, KeyWitness } from './KeyStorage.js';
 import { RECORD_TREE_HEIGHT } from './SharedStorage.js';
 
@@ -26,25 +27,6 @@ export {
 };
 
 const { MEMBER, THRESHOLD } = INST_LIMITS;
-
-/**
- * Prove 1 <= length <= size, and return `length` ones followed by zeros
- */
-function lengthMask(length: Field, size: number): Field[] {
-    let mask = Provable.witness(Provable.Array(Field, size), () =>
-        [...Array(size).keys()].map((i) =>
-            Field(BigInt(i) < length.toBigInt() ? 1 : 0)
-        )
-    );
-    mask.forEach((e, i) => {
-        e.assertBool();
-        // A zero can not be followed by a one
-        if (i > 0) e.mul(Field(1).sub(mask[i - 1])).assertEquals(0);
-    });
-    mask[0].assertEquals(1);
-    mask.reduce((sum, e) => sum.add(e)).assertEquals(length);
-    return mask;
-}
 
 /**
  * Members of a committee and its threshold, frozen for a batch.
