@@ -1,0 +1,298 @@
+import {
+    Bool,
+    Field,
+    Group,
+    MerkleWitness,
+    Poseidon,
+    Provable,
+    PublicKey,
+    Struct,
+    UInt32,
+} from 'o1js';
+import { BATCH_SIZE, INST_LIMITS } from '../constants.js';
+import { KeyTree, KeyWitness } from './KeyStorage.js';
+import { EmptyRecordTree, RECORD_TREE_HEIGHT } from './SharedStorage.js';
+
+export {
+    Committee,
+    BatchWitness,
+    ReservationWitness,
+    BatchRecord,
+    ReservationRecord,
+    STATE_INDEX,
+    ReservedKey,
+    CommitteeStorage,
+};
+
+const { MEMBER, THRESHOLD } = INST_LIMITS;
+
+/**
+ * Prove 1 <= length <= size, and return `length` ones followed by zeros
+ */
+function lengthMask(length: Field, size: number): Field[] {
+    let mask = Provable.witness(Provable.Array(Field, size), () =>
+        [...Array(size).keys()].map((i) =>
+            Field(BigInt(i) < length.toBigInt() ? 1 : 0)
+        )
+    );
+    mask.forEach((e, i) => {
+        e.assertBool();
+        // A zero can not be followed by a one
+        if (i > 0) e.mul(Field(1).sub(mask[i - 1])).assertEquals(0);
+    });
+    mask[0].assertEquals(1);
+    mask.reduce((sum, e) => sum.add(e)).assertEquals(length);
+    return mask;
+}
+
+/**
+ * Members of a committee and its threshold, frozen for a batch.
+ * Member j holds shares evaluated at j + 1.
+ */
+class Committee extends Struct({
+    N: Field,
+    T: Field,
+    keys: Provable.Array(Group, MEMBER),
+}) {
+    static fromKeys(T: number, keys: Group[]): Committee {
+        if (keys.length > MEMBER) throw new Error('Too many members!');
+        return new Committee({
+            N: Field(keys.length),
+            T: Field(T),
+            keys: [...Array(MEMBER).keys()].map((i) => keys[i] ?? Group.zero),
+        });
+    }
+
+    hash(): Field {
+        return Poseidon.hashWithPrefix('dkg-committee', [
+            this.N,
+            this.T,
+            ...this.keys.flatMap((e) => [e.x, e.y]),
+        ]);
+    }
+
+    /**
+     * Prove 1 <= T <= N, that members' keys are not zero and other keys are
+     * @returns Masks of active members and active coefficients
+     */
+    assertValid(): { members: Field[]; coefficients: Field[] } {
+        let members = lengthMask(this.N, MEMBER);
+        let coefficients = lengthMask(this.T, THRESHOLD);
+        coefficients.forEach((e, k) =>
+            e.mul(Field(1).sub(members[k])).assertEquals(0)
+        );
+        this.keys.forEach((key, j) => {
+            // No point of the curve has x = 0, except for the zero point
+            key.x.equals(0).toField().add(members[j]).assertEquals(1);
+            key.y.mul(Field(1).sub(members[j])).assertEquals(0);
+        });
+        return { members, coefficients };
+    }
+
+    /**
+     * Prove that no member is listed twice.
+     * A key and its negative share x, and belong to the same owner.
+     */
+    assertDistinct(members: Field[]) {
+        for (let i = 0; i < MEMBER; i++)
+            for (let j = i + 1; j < MEMBER; j++)
+                this.keys[i].x
+                    .equals(this.keys[j].x)
+                    .toField()
+                    .mul(members[j])
+                    .assertEquals(0, 'Duplicated member');
+    }
+
+    /**
+     * Prove that a position belongs to an active member
+     * @returns Key of the member
+     */
+    getKey(position: Field, members: Field[]): Group {
+        let isMember: Bool[] = members.map((_, j) => position.equals(j));
+        isMember
+            .reduce(
+                (sum, e, j) => sum.add(e.toField().mul(members[j])),
+                Field(0)
+            )
+            .assertEquals(1);
+        let select = (values: Field[]) =>
+            values
+                .reduce(
+                    (sum, e, j) => sum.add(e.mul(isMember[j].toField())),
+                    Field(0)
+                )
+                .seal();
+        return Group.from(
+            select(this.keys.map((e) => e.x)),
+            select(this.keys.map((e) => e.y))
+        );
+    }
+}
+
+class BatchWitness extends MerkleWitness(RECORD_TREE_HEIGHT) {}
+
+class ReservationWitness extends MerkleWitness(RECORD_TREE_HEIGHT) {}
+
+/**
+ * A finished batch
+ */
+class BatchRecord extends Struct({
+    session: Field,
+    committeeHash: Field,
+    dealers: Field,
+    keyRoot: Field,
+}) {
+    hash(): Field {
+        return Poseidon.hashWithPrefix('dkg-batch', BatchRecord.toFields(this));
+    }
+}
+
+/**
+ * Consecutive keys reserved for a customer. This is only public information:
+ * no secret is given to the customer.
+ */
+class ReservationRecord extends Struct({
+    // Request contract that can decrypt with these keys
+    customer: PublicKey,
+    firstKey: UInt32,
+    count: UInt32,
+}) {
+    hash(): Field {
+        return Poseidon.hashWithPrefix(
+            'dkg-reservation',
+            ReservationRecord.toFields(this)
+        );
+    }
+}
+
+/**
+ * Position of roots in the state of a committee contract
+ */
+const STATE_INDEX = { BATCHES_ROOT: 14, RESERVATIONS_ROOT: 17 };
+
+/**
+ * Proof that a public key was generated by a committee, and is reserved
+ */
+class ReservedKey extends Struct({
+    publicKey: Group,
+    keyWitness: KeyWitness,
+    batch: BatchRecord,
+    batchWitness: BatchWitness,
+    reservation: ReservationRecord,
+    reservationWitness: ReservationWitness,
+}) {
+    /**
+     * @param roots Roots of the committee contract
+     * @param customer Expected owner of the reservation
+     * @returns Index of the key. The public key and the batch record can be
+     * used after this verification
+     */
+    verify(
+        roots: { batchesRoot: Field; reservationsRoot: Field },
+        customer: PublicKey
+    ): Field {
+        this.batchWitness
+            .calculateRoot(this.batch.hash())
+            .assertEquals(roots.batchesRoot, 'Incorrect batch');
+        this.keyWitness
+            .calculateRoot(KeyTree.calculateLeaf(this.publicKey))
+            .assertEquals(this.batch.keyRoot, 'Incorrect key');
+        // The public key is the first of 32 entries
+        let bits = this.keyWitness.calculateIndex().toBits(8);
+        Field.fromBits(bits.slice(0, 5)).assertEquals(0, 'Not a public key');
+        let position = Field.fromBits(bits.slice(5));
+        position.assertNotEquals(BATCH_SIZE, 'Incorrect position');
+        let index = this.batchWitness
+            .calculateIndex()
+            .mul(BATCH_SIZE)
+            .add(position)
+            .seal();
+
+        this.reservationWitness
+            .calculateRoot(this.reservation.hash())
+            .assertEquals(roots.reservationsRoot, 'Incorrect reservation');
+        this.reservation.customer.assertEquals(customer);
+        let { firstKey, count } = this.reservation;
+        index.assertGreaterThanOrEqual(firstKey.value, 'Key is not reserved');
+        index.assertLessThan(
+            firstKey.value.add(count.value),
+            'Key is not reserved'
+        );
+        return index;
+    }
+}
+
+/**
+ * Off-chain copy of a committee contract's records, built from its events
+ */
+class CommitteeStorage {
+    private batches = EmptyRecordTree();
+    private reservations = EmptyRecordTree();
+    private batchRecords: BatchRecord[] = [];
+    private reservationRecords: ReservationRecord[] = [];
+    private keys: KeyTree[] = [];
+
+    get batchesRoot(): Field {
+        return this.batches.getRoot();
+    }
+
+    get reservationsRoot(): Field {
+        return this.reservations.getRoot();
+    }
+
+    /**
+     * Witness of the next batch
+     */
+    getBatchWitness(index = this.batchRecords.length): BatchWitness {
+        return new BatchWitness(this.batches.getWitness(BigInt(index)));
+    }
+
+    /**
+     * Witness of the next reservation
+     */
+    getReservationWitness(
+        index = this.reservationRecords.length
+    ): ReservationWitness {
+        return new ReservationWitness(
+            this.reservations.getWitness(BigInt(index))
+        );
+    }
+
+    addBatch(record: BatchRecord, keys: KeyTree) {
+        if (!keys.getRoot().equals(record.keyRoot).toBoolean())
+            throw new Error('Incorrect keys!');
+        this.batches.setLeaf(BigInt(this.batchRecords.length), record.hash());
+        this.batchRecords.push(record);
+        this.keys.push(keys);
+    }
+
+    addReservation(record: ReservationRecord) {
+        this.reservations.setLeaf(
+            BigInt(this.reservationRecords.length),
+            record.hash()
+        );
+        this.reservationRecords.push(record);
+    }
+
+    /**
+     * @param index Index of a reserved key, across all batches
+     */
+    getReservedKey(index: number): ReservedKey {
+        let reservationIndex = this.reservationRecords.findIndex(
+            ({ firstKey, count }) =>
+                index >= Number(firstKey) &&
+                index < Number(firstKey) + Number(count)
+        );
+        if (reservationIndex < 0) throw new Error('Key is not reserved!');
+        let batchIndex = Math.floor(index / BATCH_SIZE);
+        let position = index % BATCH_SIZE;
+        return new ReservedKey({
+            publicKey: this.keys[batchIndex].publicKeys[position],
+            keyWitness: this.keys[batchIndex].getWitness(position, 0),
+            batch: this.batchRecords[batchIndex],
+            batchWitness: this.getBatchWitness(batchIndex),
+            reservation: this.reservationRecords[reservationIndex],
+            reservationWitness: this.getReservationWitness(reservationIndex),
+        });
+    }
+}

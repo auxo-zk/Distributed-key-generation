@@ -13,25 +13,49 @@ on:
     branches:
       - main
 jobs:
+  # Build, and test rules without generating proofs
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     strategy:
       matrix:
-        node-version: [18.x, 20.x]
+        node-version: [22.x, 24.x]
     steps:
-    - name: Clean global cache
-      run: npm cache clean --force
+    - name: Check out repository
+      uses: actions/checkout@v4
     - name: Set up Node
-      uses: actions/checkout@v3
+      uses: actions/setup-node@v4
       with:
         node-version: ${{ matrix.node-version }}
         cache: 'npm'
     - name: Install dependencies
-      run: npm install
+      run: npm ci
     - name: CI build & test
       run: |
         npm run build --if-present
-        npm test
+        npm run test:rules
+      env:
+        CI: true
+
+  # Slow tests with real proofs, each file in its own job
+  proofs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [Dealing, CommitteeContract, RequestContract]
+    steps:
+    - name: Check out repository
+      uses: actions/checkout@v4
+    - name: Set up Node
+      uses: actions/setup-node@v4
+      with:
+        node-version: 22.x
+        cache: 'npm'
+    - name: Install dependencies
+      run: npm ci
+    - name: Test with proofs
+      run: npm test -- --testPathPattern 'tests/${{ matrix.suite }}\.proof\.test\.ts$'
       env:
         CI: true
