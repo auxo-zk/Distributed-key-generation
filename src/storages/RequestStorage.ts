@@ -16,6 +16,7 @@ import {
 } from '../libs/vector.js';
 
 export {
+    REQUEST_STATE_INDEX,
     Tally,
     CommitteeRoots,
     RequestRecord,
@@ -90,9 +91,14 @@ class RequestWitness extends MerkleWitness(REQUEST_TREE_HEIGHT) {}
 const EmptyRequestTree = () => new MerkleTree(REQUEST_TREE_HEIGHT);
 
 /**
- * Position of the records' root in the state of a request contract
+ * Positions in the state of a request contract, for other contracts
  */
-const RECORDS_ROOT_INDEX = 6;
+const REQUEST_STATE_INDEX = {
+    REQUESTER: 0,
+    SLOT: 2,
+    COMMITTEE: 3,
+    RECORDS_ROOT: 6,
+};
 
 /**
  * Off-chain copy of a request contract's records, built from its events
@@ -149,7 +155,9 @@ class DecryptionResult extends Struct({
      * @returns Hashes of the result's chunks, see PackedValues
      */
     verify(account: PublicKey, tally: Tally): ChunkHashes {
-        requireState(account, { [RECORDS_ROOT_INDEX]: this.recordsRoot });
+        requireState(account, {
+            [REQUEST_STATE_INDEX.RECORDS_ROOT]: this.recordsRoot,
+        });
         this.witness.calculateIndex().assertEquals(tally.key);
         this.witness
             .calculateRoot(this.record.hash())

@@ -19,5 +19,7 @@ module.exports = {
   rules: {
     'no-constant-condition': 'off',
     'prefer-const': 'off',
+    // Accounts have 32 fields since o1js 3, the rule still expects 8
+    'o1js/no-greater-storage-limit-in-circuit': 'off',
   },
 };

@@ -10,6 +10,7 @@ import {
 
 export {
     requireState,
+    lockedPermissions,
     registryPermissions,
     initializeAccount,
     fetchSingleActions,
