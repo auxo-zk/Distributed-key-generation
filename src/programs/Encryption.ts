@@ -10,13 +10,8 @@ import {
     Struct,
     ZkProgram,
 } from 'o1js';
-import {
-    GROUP_SIZE,
-    MAX_GROUPS,
-    lengthMask,
-    range,
-    sum,
-} from '../libs/vector.js';
+import { Utils } from '@auxo-dev/auxo-libs';
+import { GROUP_SIZE, MAX_GROUPS, range, sum } from '../libs/vector.js';
 
 export {
     ENTRIES_PER_BATCH,
@@ -342,7 +337,7 @@ class EncryptionBatch extends Struct({
         proof.publicInput.list.assertEquals(0, 'Missing entries');
         let { count, entries } = this.submission;
         let list = Field(0);
-        lengthMask(count, ENTRIES_PER_BATCH).forEach((isUsed, i) => {
+        Utils.lengthMask(count, ENTRIES_PER_BATCH).forEach((isUsed, i) => {
             let isEmpty = Field(1).sub(isUsed).seal();
             [
                 ...Entry.toFields(entries[i]),

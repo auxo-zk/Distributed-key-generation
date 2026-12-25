@@ -2,22 +2,16 @@ import {
     AccountUpdate,
     DeployArgs,
     Field,
-    Permissions,
     PublicKey,
     Reducer,
     SmartContract,
     State,
     Struct,
-    TokenId,
     method,
     state,
 } from 'o1js';
 import { Utils } from '@auxo-dev/auxo-libs';
-import {
-    fetchSingleActions,
-    lockedPermissions,
-    requireState,
-} from '../libs/account.js';
+import { fetchSingleActions } from '../libs/account.js';
 import { ChunkHashes, MAX_GROUPS } from '../libs/vector.js';
 import {
     Collection,
@@ -48,7 +42,6 @@ export {
     openingMarker,
     NextKey,
     RequesterContract,
-    callerPermissions,
     deployRequester,
     fetchSubmissions,
     readResult,
@@ -167,7 +160,7 @@ class RequesterContract extends SmartContract {
         )
             throw new Error('Invalid minimum number of entries!');
         await super.deploy(args);
-        this.account.permissions.set(lockedPermissions());
+        this.account.permissions.set(Utils.lockedPermissions());
         this.requestContract.set(args.requestContract);
         this.caller.set(args.caller);
         this.minimumEntries.set(Field(minimumEntries));
@@ -210,7 +203,7 @@ class RequesterContract extends SmartContract {
         let requester = this.address.toFields();
         let committee = next.committee.toFields();
         let { REQUESTER, SLOT, COMMITTEE, RECORDS_ROOT } = REQUEST_STATE_INDEX;
-        requireState(account, {
+        Utils.requireState(account, {
             [REQUESTER]: requester[0],
             [REQUESTER + 1]: requester[1],
             [SLOT]: Field(REQUESTER_STATE_INDEX.TALLY),
@@ -218,7 +211,7 @@ class RequesterContract extends SmartContract {
             [COMMITTEE + 1]: committee[1],
             [RECORDS_ROOT]: next.recordsRoot,
         });
-        requireState(next.committee, {
+        Utils.requireState(next.committee, {
             [STATE_INDEX.BATCHES_ROOT]: next.roots.batchesRoot,
             [STATE_INDEX.RESERVATIONS_ROOT]: next.roots.reservationsRoot,
         });
@@ -309,47 +302,18 @@ class RequesterContract extends SmartContract {
 }
 
 /**
- * Permissions of a caller that can never change. A caller can use others, but
- * `access` MUST be proof and `setPermissions` impossible. Otherwise, anyone or
- * the owner of its key can call the requester without following its rules.
- * With these permissions, plain payments to the caller are rejected.
- */
-const callerPermissions = (): Permissions => ({
-    ...lockedPermissions(),
-    access: Permissions.proof(),
-    send: Permissions.proof(),
-});
-
-/**
  * Deploy a requester, in the same transaction and after the caller. It creates
  * 2 accounts, and needs signatures with the keys of both contracts.
- * @param permissions Permissions of the caller
+ * @param permissions Permissions of the caller, see Utils.callerPermissions
  */
 async function deployRequester(
     requester: RequesterContract,
     caller: SmartContract,
     settings: { requestContract: PublicKey; minimumEntries: number },
-    permissions = callerPermissions()
+    permissions = Utils.callerPermissions()
 ) {
-    let isEqual = (a: Permissions['access'], b: Permissions['access']) =>
-        (['constant', 'signatureNecessary', 'signatureSufficient'] as const)
-            .map((e) => a[e].equals(b[e]).toBoolean())
-            .every((e) => e);
-    if (
-        !isEqual(permissions.access, Permissions.proof()) ||
-        !isEqual(permissions.setPermissions, Permissions.impossible())
-    )
-        throw new Error('Permissions of the caller are not safe!');
     await requester.deploy({ ...settings, caller: caller.address });
-
-    // The caller check needs an account for the caller's token
-    let update = AccountUpdate.create(
-        requester.address,
-        TokenId.derive(caller.address)
-    );
-    update.body.mayUseToken = AccountUpdate.MayUseToken.ParentsOwnToken;
-    caller.self.approve(update);
-    caller.account.permissions.set(permissions);
+    Utils.prepareCaller(caller, requester, permissions);
 }
 
 /**
@@ -403,7 +367,7 @@ function readResult(
 ): ChunkHashes {
     let { REQUEST_CONTRACT, TALLY } = REQUESTER_STATE_INDEX;
     let address = account.toFields();
-    requireState(requester, {
+    Utils.requireState(requester, {
         [REQUEST_CONTRACT]: address[0],
         [REQUEST_CONTRACT + 1]: address[1],
         [TALLY]: tally.hash(account),

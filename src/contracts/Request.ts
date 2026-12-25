@@ -11,13 +11,9 @@ import {
     method,
     state,
 } from 'o1js';
+import { Utils } from '@auxo-dev/auxo-libs';
 import { OPEN_DELAY } from './Committee.js';
-import {
-    fetchSingleActions,
-    initializeAccount,
-    requireState,
-    requireStateAt,
-} from '../libs/account.js';
+import { fetchSingleActions } from '../libs/account.js';
 import { ChunkPoints, MAX_CHUNKS, PackedValues } from '../libs/vector.js';
 import { DecryptionProof } from '../programs/Decryption.js';
 import { Response, ResponseProof } from '../programs/Response.js';
@@ -66,7 +62,7 @@ function initializeRequest(
         window: UInt32;
     }
 ) {
-    initializeAccount(update, [
+    Utils.initializeAccount(update, [
         ...config.requester.toFields(),
         config.slot,
         ...config.committee.toFields(),
@@ -148,7 +144,7 @@ class RequestContract extends SmartContract {
         deadline: UInt32
     ) {
         this.phase.requireEquals(RequestPhase.IDLE);
-        requireStateAt(
+        Utils.requireStateAt(
             this.requester.getAndRequireEquals(),
             this.slot.getAndRequireEquals(),
             tally.hash(this.address)
@@ -159,7 +155,7 @@ class RequestContract extends SmartContract {
             'Invalid number of chunks'
         );
 
-        requireState(this.committee.getAndRequireEquals(), {
+        Utils.requireState(this.committee.getAndRequireEquals(), {
             [STATE_INDEX.BATCHES_ROOT]: roots.batchesRoot,
             [STATE_INDEX.RESERVATIONS_ROOT]: roots.reservationsRoot,
         });

@@ -2,7 +2,7 @@ import { setBackend } from 'o1js';
 import { CombinationProgram, runCombinationJob } from '../index.js';
 
 /**
- * Process started by CombinationPool, which proves one job at a time
+ * Process started by a ProcessPool, which proves one job at a time
  */
 setBackend('native');
 let compiled = CombinationProgram.compile();

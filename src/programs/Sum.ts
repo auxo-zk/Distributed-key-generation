@@ -11,14 +11,7 @@ import {
     ZkProgram,
 } from 'o1js';
 import { Utils } from '@auxo-dev/auxo-libs';
-import {
-    getOffset,
-    select,
-    selectPoint,
-    toCoordinates,
-    toPoints,
-} from '../libs/curve.js';
-import { calculateRoot } from '../libs/merkle.js';
+import { getOffset } from '../libs/curve.js';
 import {
     CHUNK_SIZE,
     ChunkHashes,
@@ -27,7 +20,6 @@ import {
     MAX_CHUNKS,
     MAX_GROUPS,
     hashPoints,
-    lengthMask,
     range,
 } from '../libs/vector.js';
 import { Tally } from '../storages/RequestStorage.js';
@@ -74,7 +66,7 @@ class GroupSum extends Struct({
     static empty(): GroupSum {
         return new GroupSum({
             count: Field(0),
-            points: toCoordinates(
+            points: Utils.toCoordinates(
                 range(2 * GROUP_SIZE).map(() => getOffset())
             ).map((e) => e.toConstant()),
         });
@@ -91,12 +83,16 @@ class GroupSum extends Struct({
      * @param isUsed 1 to add the entry, 0 to ignore it
      */
     add(points: Field[], isUsed: Field): GroupSum {
-        let entry = toPoints(points);
+        let entry = Utils.toPoints(points);
         return new GroupSum({
             count: this.count.add(isUsed).seal(),
-            points: toCoordinates(
-                toPoints(this.points).map((e, i) =>
-                    selectPoint(isUsed.equals(1), e.addNonZero(entry[i]), e)
+            points: Utils.toCoordinates(
+                Utils.toPoints(this.points).map((e, i) =>
+                    Utils.selectPoint(
+                        isUsed.equals(1),
+                        e.addNonZero(entry[i]),
+                        e
+                    )
                 )
             ),
         });
@@ -107,7 +103,7 @@ class GroupSum extends Struct({
      */
     toPoints(): { R: Group[]; M: Group[] } {
         let minusOffset = getOffset().neg();
-        let points = toPoints(this.points).map((e) =>
+        let points = Utils.toPoints(this.points).map((e) =>
             e.addNonZero(minusOffset, true)
         );
         return {
@@ -128,7 +124,7 @@ const getEmptyRoot = () =>
  * Root of all groups. The last leaf of the tree is never used.
  */
 const calculateGroupsRoot = (hashes: Field[]) =>
-    calculateRoot([...hashes, getEmptyHash()], GROUP_LEVELS).root;
+    Utils.calculateSubtreeRoot([...hashes, getEmptyHash()], GROUP_LEVELS).root;
 
 class GroupWitness extends MerkleWitness(GROUP_LEVELS + 1) {}
 
@@ -169,7 +165,7 @@ function processSubmission(
 ): SumState {
     let { count, entries } = parseSubmission(submission);
     let groups = state.groups;
-    lengthMask(count, ENTRIES_PER_BATCH).forEach((isUsed, i) => {
+    Utils.lengthMask(count, ENTRIES_PER_BATCH).forEach((isUsed, i) => {
         let { group, points } = entries[i];
         // Unused entries do not change the first group
         witnesses[i].calculateIndex().assertEquals(group, 'Incorrect group');
@@ -293,7 +289,7 @@ const TotalProgram = ZkProgram({
 
                 let R: Field[] = [];
                 let M: Field[] = [];
-                lengthMask(chunks, MAX_CHUNKS).forEach((e, i) => {
+                Utils.lengthMask(chunks, MAX_CHUNKS).forEach((e, i) => {
                     let isUsed = e.equals(1);
                     let points = sums
                         .slice(i * GROUPS_PER_CHUNK, (i + 1) * GROUPS_PER_CHUNK)
@@ -305,7 +301,7 @@ const TotalProgram = ZkProgram({
                             // Not in range if there are too few entries,
                             // because both numbers are small
                             Gadgets.rangeCheck32(
-                                select(
+                                Utils.select(
                                     isEmpty,
                                     Field(0),
                                     sum.count.sub(minimum).seal()

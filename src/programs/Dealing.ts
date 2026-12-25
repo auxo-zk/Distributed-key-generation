@@ -9,8 +9,8 @@ import {
     TokenId,
     ZkProgram,
 } from 'o1js';
+import { Utils } from '@auxo-dev/auxo-libs';
 import { BATCH_SIZE, INST_LIMITS } from '../constants.js';
-import { maskPoint } from '../libs/curve.js';
 import { evaluateShare, splitScalar } from '../libs/share.js';
 import { Committee } from '../storages/CommitteeStorage.js';
 
@@ -153,7 +153,7 @@ function computeDealing(
             Group.generator
         );
         let nonce = Group.generator.scale(secrets.nonces[j]);
-        U.push(maskPoint(members[j], nonce));
+        U.push(Utils.maskPoint(members[j], nonce));
         pads.push(createPads(input, j, nonce, key.scale(secrets.nonces[j])));
     }
 
@@ -165,7 +165,7 @@ function computeDealing(
             (i + 1) * THRESHOLD
         );
         polynomial.forEach((e, k) =>
-            C.push(maskPoint(coefficients[k], Group.generator.scale(e)))
+            C.push(Utils.maskPoint(coefficients[k], Group.generator.scale(e)))
         );
         // Coefficients from T are exactly zero
         let limbs = polynomial.map((e, k) => {

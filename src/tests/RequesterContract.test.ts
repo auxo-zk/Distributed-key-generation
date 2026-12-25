@@ -8,6 +8,7 @@ import {
     PrivateKey,
     TokenId,
 } from 'o1js';
+import { Utils } from '@auxo-dev/auxo-libs';
 import {
     CombinationProgram,
     DealingProgram,
@@ -30,7 +31,6 @@ import {
     SumProgram,
     Tally,
     TotalProgram,
-    callerPermissions,
     fetchSubmissions,
     proveBatch,
     proveSum,
@@ -123,7 +123,7 @@ describe('RequesterContract', () => {
         });
 
         it('Should reject unsafe settings', async () => {
-            let safe = callerPermissions();
+            let safe = Utils.callerPermissions();
             for (let permissions of [
                 Permissions.default(),
                 { ...safe, access: Permissions.proofOrSignature() },

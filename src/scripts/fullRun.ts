@@ -2,7 +2,10 @@ import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { Field, Group, Mina, PrivateKey, Scalar, setBackend } from 'o1js';
+import { Utils } from '@auxo-dev/auxo-libs';
+import { ProcessPool } from '@auxo-dev/auxo-libs/node';
 import {
     BatchRecord,
     CombinationProgram,
@@ -43,7 +46,6 @@ import {
     range,
 } from '../index.js';
 import { INST_LIMITS } from '../constants.js';
-import { CombinationPool } from './combinationPool.js';
 import { ChainRecorder } from '../tests/helpers/chain.js';
 import { TestCommittee, TestRegistry } from '../tests/helpers/committee.js';
 import { TestRequest, TestRequestRegistry } from '../tests/helpers/request.js';
@@ -59,6 +61,7 @@ import { TestRequester, UseCase } from '../tests/helpers/requester.js';
  * - mode: prove (default), or dry to check everything except proofs
  * - workers: number of processes that prove the decryption of chunks, each
  *   needs about 2 GB. By default, there are none
+ * Times are saved in profiler/full-run-<stage>.md
  * To continue a run from a stage:
  * npm run scripts --name="fullRun.js <folder> <stage>"
  */
@@ -115,6 +118,8 @@ const KEY = 0;
 
 const DECRYPTION_FILE = 'decryption.json';
 
+const WORKER = fileURLToPath(new URL('combinationWorker.js', import.meta.url));
+
 const ACCOUNTS = [
     'owner',
     'server',
@@ -155,6 +160,7 @@ class Run {
     readonly size: Size;
     readonly isDry: boolean;
     readonly workers: number;
+    readonly profiler: Utils.Profiler;
     committee!: TestCommittee;
     chain!: ChainRecorder;
 
@@ -169,6 +175,16 @@ class Run {
         this.keys = Object.fromEntries(
             ACCOUNTS.map((e) => [e, PrivateKey.fromBase58(keys[e])])
         ) as Keys;
+        this.profiler = Utils.getProfiler(`full-run-${stage}`, fs.promises, {
+            onRecord: ({ label, seconds }) => {
+                console.log(`${label}: ${seconds.toFixed(1)} s`);
+                // Kept even if a later step fails
+                fs.appendFileSync(
+                    this.file(`${stage}.times`),
+                    `${JSON.stringify({ label, seconds })}\n`
+                );
+            },
+        });
     }
 
     file(name: string) {
@@ -199,16 +215,8 @@ class Run {
         this.committee.wait(1);
     }
 
-    async time<T>(name: string, call: () => Promise<T>): Promise<T> {
-        let start = performance.now();
-        let result = await call();
-        let seconds = (performance.now() - start) / 1000;
-        console.log(`${name}: ${seconds.toFixed(1)} s`);
-        fs.appendFileSync(
-            this.file(`${this.stage}.times`),
-            `${JSON.stringify({ name, seconds })}\n`
-        );
-        return result;
+    time<T>(label: string, call: () => Promise<T>): Promise<T> {
+        return this.profiler.measure(label, call);
     }
 
     async compile(
@@ -417,7 +425,9 @@ async function decrypt(run: Run) {
     // It takes long, so it is not repeated if a later step fails
     let file = run.file(DECRYPTION_FILE);
     if (!fs.existsSync(file)) {
-        let pool = run.workers ? new CombinationPool(run.workers) : undefined;
+        let pool = run.workers
+            ? new ProcessPool(WORKER, run.workers)
+            : undefined;
         let { proof, values } = await run.time('Server: prove decryption', () =>
             request.prove(total, pool?.run)
         );
@@ -484,6 +494,8 @@ async function runStage(folder: string, stage: Stage) {
     let run = new Run(folder, stage);
     await run.start();
     await STAGES[stage](run);
+    // Times without proofs are not useful
+    if (!run.isDry) await run.profiler.store();
     let memory = process.resourceUsage().maxRSS / 2 ** 20;
     console.log(`Largest memory use: ${memory.toFixed(1)} GB`);
 }

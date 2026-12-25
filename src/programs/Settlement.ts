@@ -12,14 +12,7 @@ import {
 } from 'o1js';
 import { Utils } from '@auxo-dev/auxo-libs';
 import { BATCH_SIZE, INST_LIMITS } from '../constants.js';
-import {
-    getOffset,
-    select,
-    selectPoint,
-    toCoordinates,
-    toPoints,
-} from '../libs/curve.js';
-import { calculateRoot } from '../libs/merkle.js';
+import { getOffset } from '../libs/curve.js';
 import { Dealing } from './Dealing.js';
 import { Committee } from '../storages/CommitteeStorage.js';
 import {
@@ -100,9 +93,11 @@ function processAction(
         .and(action[1].equals(committeeHash));
 
     let start = 3 + 2 * MEMBER;
-    let commitments = toPoints(action.slice(start, start + 2 * COEFFICIENTS));
+    let commitments = Utils.toPoints(
+        action.slice(start, start + 2 * COEFFICIENTS)
+    );
     return {
-        actionState: select(
+        actionState: Utils.select(
             isUsed,
             Utils.updateActionState(state.actionState, [action]),
             state.actionState
@@ -111,8 +106,12 @@ function processAction(
         sums: state.sums.map((sum, k) => {
             // Zero points are skipped: no other point has x = 0
             let isAdded = isCounted.and(commitments[k].x.equals(0).not());
-            let operand = selectPoint(isAdded, commitments[k], getOffset());
-            return selectPoint(isAdded, sum.addNonZero(operand), sum);
+            let operand = Utils.selectPoint(
+                isAdded,
+                commitments[k],
+                getOffset()
+            );
+            return Utils.selectPoint(isAdded, sum.addNonZero(operand), sum);
         }),
     };
 }
@@ -145,7 +144,7 @@ const toOutput = (
         start: batch.start,
         end: state.actionState,
         dealers: Field.fromBits(state.dealers),
-        sums: Poseidon.hash(toCoordinates(state.sums)),
+        sums: Poseidon.hash(Utils.toCoordinates(state.sums)),
     }),
 });
 
@@ -204,7 +203,7 @@ const FoldProgram = ZkProgram({
                 let state: FoldState = {
                     actionState: batch.end,
                     dealers: batch.dealers.toBits(MEMBER),
-                    sums: toPoints(sums),
+                    sums: Utils.toPoints(sums),
                 };
                 actions.forEach((e, i) => {
                     state = processAction(
@@ -305,16 +304,19 @@ const SettlementProgram = ZkProgram({
                 );
 
                 let empty = Field(0);
-                let roots = deriveKeys(toPoints(sums)).map((points) => {
+                let roots = deriveKeys(Utils.toPoints(sums)).map((points) => {
                     let leaves = points.map((e, i) => {
                         let leaf = KeyTree.calculateLeaf(e);
                         return i === 0 ? leaf : leaf.mul(members[i - 1]).seal();
                     });
-                    let subtree = calculateRoot(leaves, ENTRY_LEVELS);
+                    let subtree = Utils.calculateSubtreeRoot(
+                        leaves,
+                        ENTRY_LEVELS
+                    );
                     empty = subtree.empty;
                     return subtree.root;
                 });
-                let { root } = calculateRoot(
+                let { root } = Utils.calculateSubtreeRoot(
                     roots,
                     KEY_TREE_HEIGHT - 1 - ENTRY_LEVELS,
                     empty
@@ -367,7 +369,7 @@ async function proveSettlement(
     let state = initialState(start);
     let proof: FoldProof | undefined;
     for (let i = 0; i === 0 || i < actions.length; i += FOLD_SIZE) {
-        let sums = toCoordinates(state.sums);
+        let sums = Utils.toCoordinates(state.sums);
         let chunk = actions.slice(i, i + FOLD_SIZE);
         let isUsed = [...Array(FOLD_SIZE).keys()].map((e) =>
             Bool(e < chunk.length)
@@ -396,7 +398,7 @@ async function proveSettlement(
     }
     let result = await SettlementProgram.finalize(
         proof!,
-        toCoordinates(state.sums),
+        Utils.toCoordinates(state.sums),
         batch.committee
     );
     let keys = new KeyTree(

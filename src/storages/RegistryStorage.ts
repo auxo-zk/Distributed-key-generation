@@ -1,6 +1,5 @@
 import { Field, MerkleWitness, Poseidon, PublicKey, Struct } from 'o1js';
-import { MerkleStorage } from '@auxo-dev/auxo-libs';
-import { requireState } from '../libs/account.js';
+import { MerkleStorage, Utils } from '@auxo-dev/auxo-libs';
 import { ReservedKey, STATE_INDEX } from './CommitteeStorage.js';
 import { RECORD_TREE_HEIGHT } from './SharedStorage.js';
 
@@ -39,7 +38,7 @@ function requireRegistered(
     committee: PublicKey,
     witness: CommitteeWitness
 ) {
-    requireState(registry, { [ROOT_INDEX]: root });
+    Utils.requireState(registry, { [ROOT_INDEX]: root });
     witness
         .calculateRoot(CommitteeRecord.calculateLeaf(committee))
         .assertEquals(root, 'Committee is not registered');
@@ -73,7 +72,7 @@ class KeyReference extends Struct({
             this.committee,
             this.committeeWitness
         );
-        requireState(this.committee, {
+        Utils.requireState(this.committee, {
             [STATE_INDEX.BATCHES_ROOT]: this.batchesRoot,
             [STATE_INDEX.RESERVATIONS_ROOT]: this.reservationsRoot,
         });

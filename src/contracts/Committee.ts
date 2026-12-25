@@ -14,7 +14,7 @@ import {
 } from 'o1js';
 import { Utils } from '@auxo-dev/auxo-libs';
 import { BATCH_SIZE } from '../constants.js';
-import { fetchSingleActions, initializeAccount } from '../libs/account.js';
+import { fetchSingleActions } from '../libs/account.js';
 import {
     Dealing,
     DealingProof,
@@ -98,7 +98,7 @@ function initializeCommittee(
     settings: CommitteeSettings
 ) {
     let emptyRoot = EmptyRecordTree().getRoot();
-    initializeAccount(update, [
+    Utils.initializeAccount(update, [
         ...owner.toFields(),
         ...CommitteeSettings.toFields(settings),
         Field(0), // committeeHash

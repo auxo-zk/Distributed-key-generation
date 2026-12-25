@@ -8,7 +8,6 @@ export {
     MAX_CHUNKS,
     range,
     sum,
-    lengthMask,
     ChunkPoints,
     ChunkHashes,
     hashPoints,
@@ -46,25 +45,6 @@ const range = (length: number) => [...Array(length).keys()];
 
 const sum = (values: Field[]) =>
     values.reduce((total, e) => total.add(e), Field(0)).seal();
-
-/**
- * Prove 1 <= length <= size, and return `length` ones followed by zeros
- */
-function lengthMask(length: Field, size: number): Field[] {
-    let mask = Provable.witness(Provable.Array(Field, size), () =>
-        [...Array(size).keys()].map((i) =>
-            Field(BigInt(i) < length.toBigInt() ? 1 : 0)
-        )
-    );
-    mask.forEach((e, i) => {
-        e.assertBool();
-        // A zero can not be followed by a one
-        if (i > 0) e.mul(Field(1).sub(mask[i - 1])).assertEquals(0);
-    });
-    mask[0].assertEquals(1);
-    mask.reduce((sum, e) => sum.add(e)).assertEquals(length);
-    return mask;
-}
 
 class ChunkPoints extends Struct({
     points: Provable.Array(Group, CHUNK_SIZE),

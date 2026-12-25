@@ -9,9 +9,8 @@ import {
     Struct,
     UInt32,
 } from 'o1js';
-import { MerkleStorage } from '@auxo-dev/auxo-libs';
+import { MerkleStorage, Utils } from '@auxo-dev/auxo-libs';
 import { BATCH_SIZE, INST_LIMITS } from '../constants.js';
-import { lengthMask } from '../libs/vector.js';
 import { KeyTree, KeyWitness } from './KeyStorage.js';
 import { RECORD_TREE_HEIGHT } from './SharedStorage.js';
 
@@ -59,8 +58,8 @@ class Committee extends Struct({
      * @returns Masks of active members and active coefficients
      */
     assertValid(): { members: Field[]; coefficients: Field[] } {
-        let members = lengthMask(this.N, MEMBER);
-        let coefficients = lengthMask(this.T, THRESHOLD);
+        let members = Utils.lengthMask(this.N, MEMBER);
+        let coefficients = Utils.lengthMask(this.T, THRESHOLD);
         coefficients.forEach((e, k) =>
             e.mul(Field(1).sub(members[k])).assertEquals(0)
         );

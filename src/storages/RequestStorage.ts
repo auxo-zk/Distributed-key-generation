@@ -6,8 +6,7 @@ import {
     PublicKey,
     Struct,
 } from 'o1js';
-import { MerkleStorage } from '@auxo-dev/auxo-libs';
-import { requireState } from '../libs/account.js';
+import { MerkleStorage, Utils } from '@auxo-dev/auxo-libs';
 import {
     ChunkHashes,
     EncryptedTotal,
@@ -155,7 +154,7 @@ class DecryptionResult extends Struct({
      * @returns Hashes of the result's chunks, see PackedValues
      */
     verify(account: PublicKey, tally: Tally): ChunkHashes {
-        requireState(account, {
+        Utils.requireState(account, {
             [REQUEST_STATE_INDEX.RECORDS_ROOT]: this.recordsRoot,
         });
         this.witness.calculateIndex().assertEquals(tally.key);
