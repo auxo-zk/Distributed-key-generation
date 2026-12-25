@@ -32,6 +32,8 @@ jobs:
       run: npm ci
     - name: CI build & test
       run: |
+        npm run build:publish
+        node -e "require('@auxo-dev/dkg')"
         npm run build --if-present
         npm run test:rules
       env:

@@ -82,7 +82,7 @@ class MemberError extends Error {
     }
 }
 
-function require(
+function requireThat(
     condition: boolean,
     code: MemberErrorCode,
     message: string
@@ -97,7 +97,7 @@ const isEqual = (a: Field, b: Field) => a.equals(b).toBoolean();
  */
 async function refresh(state: State<Field>) {
     let value = await readNetwork(() => state.fetch());
-    require(value !== undefined, 'NETWORK', 'The account does not exist');
+    requireThat(value !== undefined, 'NETWORK', 'The account does not exist');
 }
 
 async function fetchSlot(): Promise<bigint> {
@@ -166,16 +166,18 @@ class Member {
         let contract = new CommitteeContract(address);
         await refresh(contract.committeeHash);
         let committeeHash = contract.committeeHash.get();
-        require(isEqual(
-            committee.hash(),
-            committeeHash
-        ), 'INCORRECT_DATA', 'Incorrect committee');
+        requireThat(
+            isEqual(committee.hash(), committeeHash),
+            'INCORRECT_DATA',
+            'Incorrect committee'
+        );
         let dealer = this.findPosition(committee);
-        require(isEqual(contract.phase.get(), Phase.OPEN) &&
-            (await fetchSlot()) <=
-                contract.deadline
-                    .get()
-                    .toBigint(), 'NOT_OPEN', 'The batch does not accept dealings');
+        requireThat(
+            isEqual(contract.phase.get(), Phase.OPEN) &&
+                (await fetchSlot()) <= contract.deadline.get().toBigint(),
+            'NOT_OPEN',
+            'The batch does not accept dealings'
+        );
 
         let input = new DealingInput({
             session: calculateSessionId(address, contract.session.get()),
@@ -213,29 +215,31 @@ class Member {
         let contract = new RequestContract(address);
         await refresh(contract.phase);
         let slot = await fetchSlot();
-        require(isEqual(contract.phase.get(), RequestPhase.OPEN) &&
-            slot <=
-                contract.deadline
-                    .get()
-                    .toBigint(), 'NOT_OPEN', 'The request does not accept responses');
+        requireThat(
+            isEqual(contract.phase.get(), RequestPhase.OPEN) &&
+                slot <= contract.deadline.get().toBigint(),
+            'NOT_OPEN',
+            'The request does not accept responses'
+        );
         // The last slot when it could be opened
         let opened = contract.expiry
             .get()
             .sub(UInt32.from(REQUEST_LIMITS.EXPIRY))
             .toBigint();
-        require(slot >=
-            opened +
-                BigInt(
-                    CONFIRMATION_DELAY
-                ), 'TOO_EARLY', 'The request is not confirmed yet');
+        requireThat(
+            slot >= opened + BigInt(CONFIRMATION_DELAY),
+            'TOO_EARLY',
+            'The request is not confirmed yet'
+        );
 
         let tally = contract.tally.get();
         let hashes = ChunkHashes.from(points.map((e) => e.hash()));
-        require(isEqual(hashes.hash(), tally.encryptedR) &&
-            isEqual(
-                tally.chunks,
-                Field(points.length)
-            ), 'INCORRECT_DATA', 'Incorrect points');
+        requireThat(
+            isEqual(hashes.hash(), tally.encryptedR) &&
+                isEqual(tally.chunks, Field(points.length)),
+            'INCORRECT_DATA',
+            'Incorrect points'
+        );
         if (!Number.isInteger(chunk) || chunk < 0 || chunk >= points.length)
             throw new Error('Incorrect chunk!');
 
@@ -269,17 +273,22 @@ class Member {
         leaf: Field,
         witness: CommitteeWitness
     ) {
-        require(isEqual(
-            witness.calculateRoot(leaf),
-            root
-        ), 'NOT_REGISTERED', 'The contract is not registered');
+        requireThat(
+            isEqual(witness.calculateRoot(leaf), root),
+            'NOT_REGISTERED',
+            'The contract is not registered'
+        );
     }
 
     private findPosition(committee: Committee): number {
         let position = committee.keys.findIndex((e) =>
             e.equals(this.publicKey).toBoolean()
         );
-        require(position >= 0, 'NOT_MEMBER', 'Not a member of the committee');
+        requireThat(
+            position >= 0,
+            'NOT_MEMBER',
+            'Not a member of the committee'
+        );
         return position;
     }
 
@@ -292,10 +301,11 @@ class Member {
         keyRoot: Field,
         keyEntry: Field
     ): Scalar {
-        require(isEqual(
-            keyWitness.calculateIndex(),
-            keyEntry.add(member + 1)
-        ), 'INCORRECT_DATA', 'Incorrect witness of the public share');
+        requireThat(
+            isEqual(keyWitness.calculateIndex(), keyEntry.add(member + 1)),
+            'INCORRECT_DATA',
+            'Incorrect witness of the public share'
+        );
         let key = Number(keyEntry) / 2 ** ENTRY_LEVELS;
         let sum: bigint;
         try {
@@ -308,13 +318,17 @@ class Member {
             throw new MemberError('INCORRECT_SHARE', 'Incorrect dealings');
         }
         let share = Scalar.from(sum);
-        require(share.toBigInt() !== 0n &&
-            isEqual(
-                keyWitness.calculateRoot(
-                    KeyTree.calculateLeaf(Group.generator.scale(share))
+        requireThat(
+            share.toBigInt() !== 0n &&
+                isEqual(
+                    keyWitness.calculateRoot(
+                        KeyTree.calculateLeaf(Group.generator.scale(share))
+                    ),
+                    keyRoot
                 ),
-                keyRoot
-            ), 'INCORRECT_SHARE', 'Incorrect dealings');
+            'INCORRECT_SHARE',
+            'Incorrect dealings'
+        );
         return share;
     }
 }
