@@ -38,6 +38,7 @@ export {
     SettlementProgram,
     SettlementProof,
     proveSettlement,
+    getCountedDealings,
 };
 
 const { MEMBER, THRESHOLD } = INST_LIMITS;
@@ -404,4 +405,29 @@ async function proveSettlement(
         )
     );
     return { proof: result.proof as SettlementProof, keys };
+}
+
+/**
+ * The dealings that a settlement counts, which members need to calculate their
+ * shares: the first one of each member
+ * @param actions All actions of the batch in order, without the closing marker
+ */
+function getCountedDealings(
+    batch: { session: Field; committee: Committee },
+    actions: Field[][]
+): Dealing[] {
+    let committeeHash = batch.committee.hash();
+    let dealers = new Set<string>();
+    return actions
+        .map((e) => new Dealing(Dealing.fromFields(e)))
+        .filter(({ session, committeeHash: hash, dealer }) => {
+            let id = dealer.toString();
+            let isCounted =
+                session.equals(batch.session).toBoolean() &&
+                hash.equals(committeeHash).toBoolean() &&
+                dealer.toBigInt() < BigInt(MEMBER) &&
+                !dealers.has(id);
+            if (isCounted) dealers.add(id);
+            return isCounted;
+        });
 }
