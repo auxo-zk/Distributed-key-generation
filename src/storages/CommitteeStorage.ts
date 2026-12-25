@@ -9,9 +9,10 @@ import {
     Struct,
     UInt32,
 } from 'o1js';
+import { MerkleStorage } from '@auxo-dev/auxo-libs';
 import { BATCH_SIZE, INST_LIMITS } from '../constants.js';
 import { KeyTree, KeyWitness } from './KeyStorage.js';
-import { EmptyRecordTree, RECORD_TREE_HEIGHT } from './SharedStorage.js';
+import { RECORD_TREE_HEIGHT } from './SharedStorage.js';
 
 export {
     Committee,
@@ -222,77 +223,95 @@ class ReservedKey extends Struct({
     }
 }
 
+class BatchStorage extends MerkleStorage<BatchRecord, [typeof BatchWitness]> {
+    constructor() {
+        super(BatchWitness);
+    }
+
+    calculateLeaf(record: BatchRecord): Field {
+        return record.hash();
+    }
+}
+
+class ReservationStorage extends MerkleStorage<
+    ReservationRecord,
+    [typeof ReservationWitness]
+> {
+    constructor() {
+        super(ReservationWitness);
+    }
+
+    calculateLeaf(record: ReservationRecord): Field {
+        return record.hash();
+    }
+}
+
 /**
  * Off-chain copy of a committee contract's records, built from its events
  */
 class CommitteeStorage {
-    private batches = EmptyRecordTree();
-    private reservations = EmptyRecordTree();
-    private batchRecords: BatchRecord[] = [];
-    private reservationRecords: ReservationRecord[] = [];
+    readonly batches = new BatchStorage();
+    readonly reservations = new ReservationStorage();
     private keys: KeyTree[] = [];
 
     get batchesRoot(): Field {
-        return this.batches.getRoot();
+        return this.batches.root;
     }
 
     get reservationsRoot(): Field {
-        return this.reservations.getRoot();
+        return this.reservations.root;
     }
 
     /**
      * Witness of the next batch
      */
-    getBatchWitness(index = this.batchRecords.length): BatchWitness {
-        return new BatchWitness(this.batches.getWitness(BigInt(index)));
+    getBatchWitness(
+        index: number | bigint = this.batches.getNextIndex()
+    ): BatchWitness {
+        return this.batches.getWitness(index);
     }
 
     /**
      * Witness of the next reservation
      */
     getReservationWitness(
-        index = this.reservationRecords.length
+        index: number | bigint = this.reservations.getNextIndex()
     ): ReservationWitness {
-        return new ReservationWitness(
-            this.reservations.getWitness(BigInt(index))
-        );
+        return this.reservations.getWitness(index);
     }
 
     addBatch(record: BatchRecord, keys: KeyTree) {
-        if (!keys.getRoot().equals(record.keyRoot).toBoolean())
-            throw new Error('Incorrect keys!');
-        this.batches.setLeaf(BigInt(this.batchRecords.length), record.hash());
-        this.batchRecords.push(record);
-        this.keys.push(keys);
+        keys.assertRoot(record.keyRoot);
+        this.keys[Number(this.batches.append(record))] = keys;
     }
 
     addReservation(record: ReservationRecord) {
-        this.reservations.setLeaf(
-            BigInt(this.reservationRecords.length),
-            record.hash()
-        );
-        this.reservationRecords.push(record);
+        this.reservations.append(record);
     }
 
     /**
      * @param index Index of a reserved key, across all batches
      */
     getReservedKey(index: number): ReservedKey {
-        let reservationIndex = this.reservationRecords.findIndex(
-            ({ firstKey, count }) =>
-                index >= Number(firstKey) &&
-                index < Number(firstKey) + Number(count)
-        );
-        if (reservationIndex < 0) throw new Error('Key is not reserved!');
+        let reservation = this.reservations
+            .entries()
+            .find(
+                ({ record }) =>
+                    index >= Number(record!.firstKey) &&
+                    index < Number(record!.firstKey) + Number(record!.count)
+            );
+        if (!reservation) throw new Error('Key is not reserved!');
         let batchIndex = Math.floor(index / BATCH_SIZE);
         let position = index % BATCH_SIZE;
         return new ReservedKey({
             publicKey: this.keys[batchIndex].publicKeys[position],
-            keyWitness: this.keys[batchIndex].getWitness(position, 0),
-            batch: this.batchRecords[batchIndex],
+            keyWitness: this.keys[batchIndex].getKeyWitness(position, 0),
+            batch: this.batches.get(batchIndex)!,
             batchWitness: this.getBatchWitness(batchIndex),
-            reservation: this.reservationRecords[reservationIndex],
-            reservationWitness: this.getReservationWitness(reservationIndex),
+            reservation: reservation.record!,
+            reservationWitness: this.getReservationWitness(
+                reservation.index[0]
+            ),
         });
     }
 }

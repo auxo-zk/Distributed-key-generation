@@ -161,7 +161,7 @@ describe('RequestContract', () => {
             // A committee that is not registered
             let committees = new RegistryStorage();
             let unknown = PrivateKey.random().toPublicKey();
-            committees.add(unknown);
+            committees.append(unknown);
             await expect(
                 register({ committee: unknown }, { committees })
             ).rejects.toThrow(/app_state_precondition/);
@@ -169,7 +169,7 @@ describe('RequestContract', () => {
             // Rewriting a record
             await register();
             let storage = new RegistryStorage();
-            storage.add(requester);
+            storage.append(requester);
             await expect(register({}, { storage })).rejects.toThrow(
                 /app_state_precondition/
             );
@@ -195,8 +195,10 @@ describe('RequestContract', () => {
                             registry.getConfig(requester),
                             getRequestVerificationKey(),
                             committees.root,
-                            committees.getWitness(committee.contract.address),
-                            registry.storage.getWitness()
+                            committees.getAccountWitness(
+                                committee.contract.address
+                            ),
+                            registry.storage.getNextWitness()
                         ),
                     [key]
                 )
@@ -283,7 +285,7 @@ describe('RequestContract', () => {
                 tally: tally.hash(contract.address),
                 result: total.hashesOfR.hash(),
             });
-            forged.add(1, record);
+            forged.set(1, record);
             await expect(
                 read({
                     recordsRoot: forged.root,
@@ -527,7 +529,7 @@ describe('RequestContract', () => {
             // Replacing all records
             let proof = await test.createStatement(total, values);
             let other = new RequestStorage();
-            other.add(
+            other.set(
                 2,
                 new RequestRecord({
                     request: Field(1),

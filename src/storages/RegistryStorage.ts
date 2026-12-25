@@ -1,7 +1,8 @@
 import { Field, MerkleWitness, Poseidon, PublicKey, Struct } from 'o1js';
+import { MerkleStorage } from '@auxo-dev/auxo-libs';
 import { requireState } from '../libs/account.js';
 import { ReservedKey, STATE_INDEX } from './CommitteeStorage.js';
-import { EmptyRecordTree } from './SharedStorage.js';
+import { RECORD_TREE_HEIGHT } from './SharedStorage.js';
 
 export {
     CommitteeWitness,
@@ -12,7 +13,7 @@ export {
     RegistryStorage,
 };
 
-class CommitteeWitness extends MerkleWitness(21) {}
+class CommitteeWitness extends MerkleWitness(RECORD_TREE_HEIGHT) {}
 
 class CommitteeRecord extends Struct({ index: Field, address: PublicKey }) {
     static calculateLeaf(address: PublicKey): Field {
@@ -83,35 +84,33 @@ class KeyReference extends Struct({
 /**
  * Off-chain copy of the registry's records, built from its events
  */
-class RegistryStorage {
-    private tree = EmptyRecordTree();
-    private addresses: string[] = [];
-
+class RegistryStorage extends MerkleStorage<
+    PublicKey,
+    [typeof CommitteeWitness]
+> {
     /**
-     * @param calculateLeaf Record of an account, a committee by default
+     * @param hashAddress Record of an account, a committee by default
      */
-    constructor(private calculateLeaf = CommitteeRecord.calculateLeaf) {}
-
-    get root(): Field {
-        return this.tree.getRoot();
+    constructor(private hashAddress = CommitteeRecord.calculateLeaf) {
+        super(CommitteeWitness);
     }
 
-    /**
-     * Witness of a committee, or of the next one by default
-     */
-    getWitness(address?: PublicKey): CommitteeWitness {
-        let index = address
-            ? this.addresses.indexOf(address.toBase58())
-            : this.addresses.length;
-        if (index < 0) throw new Error('Account is not registered!');
-        return new CommitteeWitness(this.tree.getWitness(BigInt(index)));
+    calculateLeaf(address: PublicKey): Field {
+        return this.hashAddress(address);
     }
 
-    add(address: PublicKey) {
-        this.tree.setLeaf(
-            BigInt(this.addresses.length),
-            this.calculateLeaf(address)
+    getAccountWitness(address: PublicKey): CommitteeWitness {
+        let entry = this.entries().find((e) =>
+            e.record?.equals(address).toBoolean()
         );
-        this.addresses.push(address.toBase58());
+        if (!entry) throw new Error('Account is not registered!');
+        return this.getWitness(entry.index[0]);
+    }
+
+    /**
+     * Witness of the next account
+     */
+    getNextWitness(): CommitteeWitness {
+        return this.getWitness(this.getNextIndex());
     }
 }

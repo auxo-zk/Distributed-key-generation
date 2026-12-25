@@ -59,7 +59,7 @@ describe('CommitteeContract with proofs', () => {
         await expect(test.finalize(forged, keys!)).rejects.toThrow();
 
         await test.finalize(proof, keys!);
-        expect(test.checkKeys(dealings, keys!.entries)).toEqual(true);
+        expect(test.checkKeys(dealings, keys!.points)).toEqual(true);
         expect(proof.publicOutput.keyRoot).toEqual(keys!.getRoot());
         expect(test.contract.batchCount.get()).toEqual(UInt32.one);
         expect(test.contract.batchesRoot.get()).toEqual(

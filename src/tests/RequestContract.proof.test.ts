@@ -112,7 +112,7 @@ describe('RequestContract with proofs', () => {
 
     it('Should decrypt a tally', async () => {
         let { registry, storage } = committee;
-        registry.storage.add(committee.contract.address);
+        registry.storage.append(committee.contract.address);
         await prepare(registry.key, { 0: registry.storage.root });
         let test = await TestRequest.create(
             await TestRequestRegistry.create(committee),

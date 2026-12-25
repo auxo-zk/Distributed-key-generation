@@ -6,6 +6,7 @@ import {
     PublicKey,
     Struct,
 } from 'o1js';
+import { MerkleStorage } from '@auxo-dev/auxo-libs';
 import { requireState } from '../libs/account.js';
 import {
     ChunkHashes,
@@ -96,21 +97,16 @@ const RECORDS_ROOT_INDEX = 6;
 /**
  * Off-chain copy of a request contract's records, built from its events
  */
-class RequestStorage {
-    private tree = EmptyRequestTree();
-    private records = new Map<string, RequestRecord>();
-
-    get root(): Field {
-        return this.tree.getRoot();
+class RequestStorage extends MerkleStorage<
+    RequestRecord,
+    [typeof RequestWitness]
+> {
+    constructor() {
+        super(RequestWitness);
     }
 
-    getWitness(key: number | bigint | Field): RequestWitness {
-        return new RequestWitness(this.tree.getWitness(Field(key).toBigInt()));
-    }
-
-    add(key: number | bigint | Field, record: RequestRecord) {
-        this.tree.setLeaf(Field(key).toBigInt(), record.hash());
-        this.records.set(Field(key).toString(), record);
+    calculateLeaf(record: RequestRecord): Field {
+        return record.hash();
     }
 
     getResult(
@@ -118,7 +114,7 @@ class RequestStorage {
         values: PackedValues,
         chunks: number
     ): DecryptionResult {
-        let record = this.records.get(Field(key).toString());
+        let record = this.get(key);
         if (!record) throw new Error('Request is not finished!');
         return new DecryptionResult({
             recordsRoot: this.root,

@@ -154,11 +154,11 @@ class TestRequestRegistry {
                 config,
                 options.verificationKey ?? getRequestVerificationKey(),
                 committees.root,
-                committees.getWitness(config.committee),
-                (options.storage ?? this.storage).getWitness()
+                committees.getAccountWitness(config.committee),
+                (options.storage ?? this.storage).getNextWitness()
             );
         }, options.signers ?? [key]);
-        this.storage.add(address);
+        this.storage.append(address);
     }
 }
 
@@ -269,7 +269,7 @@ class TestRequest {
                 ...changes.input,
             }),
             share,
-            this.keys.getWitness(key, changes.entry ?? member + 1),
+            this.keys.getKeyWitness(key, changes.entry ?? member + 1),
             points,
             total.hashesOfR
         );
@@ -311,7 +311,7 @@ class TestRequest {
         let { record } = (await this.getEvent('finalized')) as {
             record: RequestRecord;
         };
-        this.storage.add(key, new RequestRecord(record));
+        this.storage.set(key, new RequestRecord(record));
     }
 
     async expire() {
@@ -320,7 +320,7 @@ class TestRequest {
             this.contract.expire(this.storage.getWitness(key))
         );
         let record = (await this.getEvent('expired')) as RequestRecord;
-        this.storage.add(key, new RequestRecord(record));
+        this.storage.set(key, new RequestRecord(record));
     }
 
     async getEvent(type: string): Promise<unknown> {

@@ -67,7 +67,7 @@
         "typescript": "^5.4"
     },
     "dependencies": {
-        "@auxo-dev/auxo-libs": "2.1.0",
+        "@auxo-dev/auxo-libs": "2.2.0",
         "o1js": "3.1.0"
     },
     "engines": {

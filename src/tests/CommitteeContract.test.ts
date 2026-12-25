@@ -360,7 +360,7 @@ describe('CommitteeContract', () => {
             let { proof, keys } = await test.settle(actions);
             await test.finalize(proof, keys!);
 
-            expect(test.checkKeys(dealings, keys!.entries)).toEqual(true);
+            expect(test.checkKeys(dealings, keys!.points)).toEqual(true);
             expect(proof.publicOutput.keyRoot).toEqual(keys!.getRoot());
             expect(proof.publicOutput.dealers).toEqual(Field(0b111));
             expect(test.contract.batchesRoot.get()).toEqual(
@@ -370,10 +370,10 @@ describe('CommitteeContract', () => {
                 [0, 0],
                 [6, 3],
             ]) {
-                let witness = keys!.getWitness(key, entry);
+                let witness = keys!.getKeyWitness(key, entry);
                 expect(
                     witness.calculateRoot(
-                        KeyTree.calculateLeaf(keys!.entries[key][entry])
+                        KeyTree.calculateLeaf(keys!.points[key][entry])
                     )
                 ).toEqual(keys!.getRoot());
                 expect(witness.calculateIndex().toBigInt()).toEqual(
@@ -541,7 +541,7 @@ describe('CommitteeContract', () => {
                     await test.fetchActions()
                 );
                 await test.finalize(proof, keys!);
-                expect(test.checkKeys(dealings, keys!.entries)).toEqual(true);
+                expect(test.checkKeys(dealings, keys!.points)).toEqual(true);
                 expect(contract.batchCount.get()).toEqual(UInt32.from(count));
                 expect(contract.batchesRoot.get()).toEqual(
                     test.storage.batchesRoot
@@ -693,7 +693,7 @@ describe('CommitteeContract', () => {
 
         beforeEach(async () => {
             await test.setCommittee(1, 1);
-            keys = (await test.generateKeys([0])).entries;
+            keys = (await test.generateKeys([0])).points;
             await test.generateKeys([0]);
             let key = PrivateKey.random();
             await test.send(async () => {
@@ -773,7 +773,7 @@ describe('CommitteeContract', () => {
             let share = new ReservedKey({
                 ...test.storage.getReservedKey(2),
                 publicKey: keys[2][1],
-                keyWitness: new KeyTree(keys).getWitness(2, 1),
+                keyWitness: new KeyTree(keys).getKeyWitness(2, 1),
             });
             await expect(use(share)).rejects.toThrow('Not a public key');
         });

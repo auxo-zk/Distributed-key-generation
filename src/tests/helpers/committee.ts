@@ -95,7 +95,7 @@ class TestRegistry {
         settings = createSettings(),
         owner: PublicKey = this.owner,
         verificationKey = getCommitteeVerificationKey(),
-        witness = this.storage.getWitness(),
+        witness = this.storage.getNextWitness(),
         signers = [key]
     ) {
         let address = key.toPublicKey();
@@ -109,7 +109,7 @@ class TestRegistry {
                 witness
             );
         }, signers);
-        this.storage.add(address);
+        this.storage.append(address);
     }
 }
 
@@ -155,7 +155,9 @@ class TestCommittee {
         return new KeyReference({
             registryRoot: registry.storage.root,
             committee: contract.address,
-            committeeWitness: registry.storage.getWitness(contract.address),
+            committeeWitness: registry.storage.getAccountWitness(
+                contract.address
+            ),
             batchesRoot: roots.batchesRoot,
             reservationsRoot: roots.reservationsRoot,
             key,

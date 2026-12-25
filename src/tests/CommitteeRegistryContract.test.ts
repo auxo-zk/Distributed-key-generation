@@ -170,16 +170,16 @@ describe('CommitteeRegistryContract', () => {
             register(undefined, undefined, undefined, skipped)
         ).rejects.toThrow();
         // Replacing a record
-        let replaced = test.storage.getWitness();
+        let replaced = test.storage.getNextWitness();
         await register();
         await expect(
             register(undefined, undefined, undefined, replaced)
         ).rejects.toThrow();
         // Rewriting the previous record, by using another tree
         let other = new RegistryStorage();
-        other.add(test.server);
+        other.append(test.server);
         await expect(
-            register(undefined, undefined, undefined, other.getWitness())
+            register(undefined, undefined, undefined, other.getNextWitness())
         ).rejects.toThrow(/app_state_precondition/);
         await register();
     });
@@ -196,7 +196,7 @@ describe('CommitteeRegistryContract', () => {
                         test.owner,
                         createSettings(),
                         getCommitteeVerificationKey(),
-                        test.storage.getWitness()
+                        test.storage.getNextWitness()
                     ),
                 [key]
             );
@@ -292,13 +292,13 @@ describe('CommitteeRegistryContract', () => {
                 [STATE_INDEX.RESERVATIONS_ROOT]: reservationsRoot,
             });
             let registry = new RegistryStorage();
-            registry.add(committee);
+            registry.append(committee);
             return {
                 registry,
                 reference: new KeyReference({
                     registryRoot: registry.root,
                     committee,
-                    committeeWitness: registry.getWitness(committee),
+                    committeeWitness: registry.getAccountWitness(committee),
                     batchesRoot,
                     reservationsRoot,
                     key: storage.getReservedKey(0),
@@ -320,7 +320,7 @@ describe('CommitteeRegistryContract', () => {
             let changed = new KeyReference({
                 ...reference,
                 registryRoot: test.storage.root,
-                committeeWitness: test.storage.getWitness(
+                committeeWitness: test.storage.getAccountWitness(
                     genuine.toPublicKey()
                 ),
             });

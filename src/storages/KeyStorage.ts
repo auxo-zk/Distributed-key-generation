@@ -1,4 +1,5 @@
-import { Field, Group, MerkleTree, MerkleWitness, Poseidon } from 'o1js';
+import { Field, Group, MerkleWitness, Poseidon } from 'o1js';
+import { MerkleStorage } from '@auxo-dev/auxo-libs';
 
 export { ENTRY_LEVELS, KEY_TREE_HEIGHT, KeyWitness, KeyTree };
 
@@ -12,19 +13,18 @@ const KEY_TREE_HEIGHT = ENTRY_LEVELS + 3 + 1;
 
 class KeyWitness extends MerkleWitness(KEY_TREE_HEIGHT) {}
 
-class KeyTree {
-    private tree = new MerkleTree(KEY_TREE_HEIGHT);
-
+class KeyTree extends MerkleStorage<Group, [typeof KeyWitness]> {
     /**
-     * @param entries Public key and members' public shares of each key
+     * @param points Public key and members' public shares of each key
      */
-    constructor(readonly entries: Group[][]) {
-        entries.forEach((points, key) =>
-            points.forEach((e, entry) =>
-                this.tree.setLeaf(
+    constructor(readonly points: Group[][]) {
+        super(KeyWitness);
+        this.setMany(
+            points.flatMap((e, key) =>
+                e.map((point, entry): [bigint, Group] => [
                     KeyTree.calculateIndex(key, entry),
-                    KeyTree.calculateLeaf(e)
-                )
+                    point,
+                ])
             )
         );
     }
@@ -38,16 +38,14 @@ class KeyTree {
     }
 
     get publicKeys(): Group[] {
-        return this.entries.map((e) => e[0]);
+        return this.points.map((e) => e[0]);
     }
 
-    getRoot(): Field {
-        return this.tree.getRoot();
+    calculateLeaf(point: Group): Field {
+        return KeyTree.calculateLeaf(point);
     }
 
-    getWitness(key: number, entry: number): KeyWitness {
-        return new KeyWitness(
-            this.tree.getWitness(KeyTree.calculateIndex(key, entry))
-        );
+    getKeyWitness(key: number, entry: number): KeyWitness {
+        return this.getWitness(KeyTree.calculateIndex(key, entry));
     }
 }
