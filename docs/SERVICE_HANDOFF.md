@@ -1,6 +1,6 @@
 # DKG service and committee app: handoff
 
-For the agents that build the new DKG backend and update the committee app (`frontend-committee-auxo`). This document defines what they share. Both use `@auxo-dev/dkg` 1.0.0 with o1js 3.1.0. That version is not on npm yet, so use a local build of this repository until it is.
+For the agents that build the new DKG backend and update the committee app (`frontend-committee-auxo`). This document defines what they share. Both use `@auxo-dev/dkg` 1.0.0 with o1js 3.1.0. That version is not on npm yet: see "Package" below.
 
 **Status:** the member functions are tested in Chrome 159 with real proofs, for the largest committee (20 members, threshold 15) and the largest vector (1,008 values). Nothing has run on a real network yet. The HTTP API below is a proposal: nothing implements it yet.
 
@@ -26,6 +26,23 @@ What differs from the old version:
 - A member acts once for each batch, not in two rounds for each key.
 - A member keeps **one** secret, the member key. Shares are recalculated from it and public dealings.
 - There are no rollup, storage or process trees to synchronise, and no `/storages` or `/method-inputs` endpoints.
+
+### Package
+
+Until 1.0.0 is published, install the local package file. It is not in git, so it only exists on the computer where it was built:
+
+```json
+"dependencies": {
+    "@auxo-dev/dkg": "file:../Distributed-key-generation/pkg/auxo-dev-dkg-1.0.0-local.1.tgz",
+    "o1js": "3.1.0"
+}
+```
+
+To build it: `npm run build:publish`, then `npm pack --ignore-scripts --pack-destination pkg`. Give every new build a new file name (`local.2`), because npm keeps the old content for a known name.
+
+- **Use exactly o1js 3.1.0 and auxo-libs 2.2.0**, the versions of the package. `npm ls o1js` must show only one version: two copies in one process cause errors.
+- **Do not wait for the next auxo-libs version.** It only moves internal helpers. Do not import small helpers such as `range`, `sum` or `lengthMask` from `@auxo-dev/dkg`: they are exported by accident, and `lengthMask` will move.
+- **Do not deploy the registries, not even on a test network, before that auxo-libs version is in use here** and the real-proof tests have passed. The approved verification keys are part of the registries, so a changed key would need new ones.
 
 ## 2. Rules for both
 
@@ -90,11 +107,11 @@ All bodies are JSON. Contracts are identified by their base58 address. `position
 
 | Endpoint | Returns |
 |---|---|
-| `GET /committees?member=<publicKey>` | Committees, optionally only those of a member |
+| `GET /committees?member=<publicKey>` | Committees, optionally only those with this current member |
 | `GET /committees/:address` | `CommitteeInfo` |
 | `GET /committees/:address/batch-task` | `BatchTaskJSON`, or 404 if no batch is open |
 | `GET /committees/:address/keys` | `KeyInfo[]` |
-| `GET /requests?committee=<address>` | `RequestInfo[]` |
+| `GET /requests?committee=<address>&member=<publicKey>` | `RequestInfo[]`. Both filters are optional. `member` searches `RequestInfo.members`, not the current committee |
 | `GET /requests/:address` | `RequestInfo` of the current or latest request |
 | `GET /requests/:address/task?position=<n>` | `RequestTaskJSON`, or 404 if no request is open |
 | `GET /requests/:address/results/:key` | `{ key, values: string[] }` |
@@ -108,9 +125,11 @@ All bodies are JSON. Contracts are identified by their base58 address. `position
 |---|---|---|
 | `POST /committees/:address/dealings` | `DealingSubmissionJSON`, 76 KB | 202 and `{ id }` |
 | `POST /requests/:address/responses` | `ResponseSubmissionJSON`, 42 KB | 202 and `{ id }` |
-| `PUT /committees/:address/members` | `{ committee, names? }` | 204 |
+| `PUT /committees/:address/members` | `{ committee }` | 204 |
 
-`PUT .../members` is needed because the network only stores the hash of a committee. The app calls it after `setCommittee` is included. The server accepts it only if `Committee.hash()` equals `committeeHash` on the network, so it needs no login. `names` are not verified by anything: show them as such.
+`PUT .../members` is needed because the network only stores the hash of a committee. The app calls it after `setCommittee` is included. The server accepts it only if `Committee.hash()` equals the current `committeeHash` on the network, or that of a finished batch in a `finalized` event, so it needs no login. Earlier batches matter because anyone can open a batch, so a committee can generate keys and be replaced before the server receives its members. The server does not open batches of a committee whose members it does not know. It has no names, because nothing could verify them: the app can keep its own labels on the device.
+
+The two witnesses are only correct until the next `create` or `reserveKey` is included, by anyone. If that happens first, the transaction fails: fetch a new witness, prove and sign again. Fetch the witness just before proving, and do not reuse it.
 
 ### Types
 
@@ -121,7 +140,7 @@ type CommitteeInfo = {
     address: string;
     owner: string | null; // null: settings are locked
     threshold: number;
-    members: { position: number; publicKey: string; name?: string }[];
+    members: { position: number; publicKey: string }[]; // current, see RequestInfo
     settings: { window: number; poolLimit: number; reserveMode: 'OWNER' | 'PAID'; price: string; treasury: string };
     batchCount: number;
     reservedKeys: number;
@@ -132,6 +151,7 @@ type RequestInfo = {
     address: string;
     committee: string;
     key: number;
+    members: { position: number; publicKey: string }[]; // committee that generated the key
     status: 'OPEN' | 'FINALIZED' | 'EXPIRED';
     threshold: number;
     chunks: number;
@@ -142,6 +162,7 @@ type RequestInfo = {
 type SubmissionInfo = { id: string; status: 'CHECKING' | 'SENT' | 'INCLUDED' | 'REJECTED'; transaction?: string; error?: string };
 ```
 
+- The owner can replace a committee between batches, but only the members who generated a key can respond for it. Take the `position` for `GET /requests/:address/task` from `RequestInfo.members`, never from `CommitteeInfo.members`. The same member can have different positions in both.
 - `publicKey` is a base58 `PublicKey`. Convert it with `toGroup()` for `Committee.fromKeys`.
 - Deadlines are Mina slots of 90 seconds since genesis, not timestamps.
 - `availableFrom` is `expiry - REQUEST_LIMITS.EXPIRY + CONFIRMATION_DELAY`, using `expiry` from the request contract.
@@ -201,7 +222,7 @@ If the server loses the dealings of a batch, they can be recovered from an archi
 
 - Call `setBackend('native')` before anything else. WebAssembly does not have enough memory for all programs.
 - o1js cannot create proofs at the same time in one process. Use one process for each kind of job.
-- The largest decryption takes 28 minutes in one process, and 19 minutes with 3 extra processes, using about 2 GB each. See `src/scripts/combinationPool.ts`, which is not part of the npm package, and the `run` parameter of `proveDecryption`.
+- The largest decryption takes 28 minutes in one process, and 19 minutes with 3 extra processes, using about 2 GB each. See the `run` parameter of `proveDecryption`. For now, copy `combinationPool.ts` and `combinationWorker.ts` from `src/scripts/`, which are not part of the package. The next auxo-libs version will have a shared pool.
 - Use one fee payer for each process that sends transactions, to avoid nonce conflicts.
 
 ## 6. Committee app
@@ -211,7 +232,7 @@ If the server loses the dealings of a batch, they can be recovered from an archi
 | Screen | Content |
 |---|---|
 | Committees | List, details and members. Create a committee |
-| My tasks | Open batches and requests of the member, their deadline, and whether the member has already submitted |
+| My tasks | Open batches and requests of the member, their deadline, and whether the member has already submitted. Find requests with `GET /requests?member=`, so former members see them too |
 | Deal | One button, progress, then the status of the submission |
 | Respond | One button for all chunks. Continue with the missing chunks after a reload |
 | Keys and requests | Read only: keys, reservations, requests, results |
